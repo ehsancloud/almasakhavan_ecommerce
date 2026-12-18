@@ -1,0 +1,429 @@
+"use client";
+
+import { useRouter, useSearchParams } from "next/navigation";
+import { useEffect, useState, type FormEvent } from "react";
+import { AuthCardHeader } from "@/components/auth/auth-shell";
+import { AuthField } from "@/components/auth/auth-field";
+import { OtpInput } from "@/components/auth/otp-input";
+import { formatCountdown, useCountdown } from "@/components/auth/use-countdown";
+import {
+  ClockIcon,
+  LockIcon,
+  PhoneIcon,
+  SendIcon,
+  UserIcon,
+} from "@/components/icons";
+import { Button } from "@/components/ui/button";
+import { AuthFormSkeleton } from "@/components/ui/skeleton";
+import {
+  AuthError,
+  OTP_LENGTH,
+  OTP_RESEND_SECONDS,
+  OTP_TTL_SECONDS,
+  registerAccount,
+  requestOtp,
+  useAuth,
+  validateFullName,
+  verifyOtp,
+} from "@/lib/auth";
+import { isValidMobile, normalizeMobile } from "@/lib/mobile";
+import { toPersianDigits } from "@/lib/format";
+import { cn } from "@/lib/cn";
+
+export type AuthMode = "login" | "register";
+type Step = "mobile" | "otp" | "profile";
+
+/** Only allow same-origin relative redirects (no open-redirect via ?next=). */
+function safeNextPath(value: string | null): string {
+  if (!value) return "/account";
+  if (!value.startsWith("/") || value.startsWith("//")) return "/account";
+  return value;
+}
+
+interface AuthFlowProps {
+  mode: AuthMode;
+}
+
+/**
+ * Combined login / registration wizard shared by /login and /register.
+ * Mobile → OTP → (new numbers only) full name → account dashboard.
+ */
+export function AuthFlow({ mode }: AuthFlowProps) {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const nextPath = safeNextPath(searchParams.get("next"));
+  const { user, ready } = useAuth();
+
+  const [step, setStep] = useState<Step>("mobile");
+  const [mobile, setMobile] = useState("");
+  const [fullName, setFullName] = useState("");
+  const [code, setCode] = useState("");
+  const [fieldError, setFieldError] = useState<string | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const [otpIssuedAt, setOtpIssuedAt] = useState(0);
+  const [devCode, setDevCode] = useState<string | null>(null);
+  const [resendRemaining, setResendRemaining] = useState(0);
+  const expiryRemaining = useCountdown(OTP_TTL_SECONDS, otpIssuedAt);
+
+  // Already signed in → straight to the account area.
+  useEffect(() => {
+    if (ready && user) router.replace(nextPath);
+  }, [ready, user, router, nextPath]);
+
+  // Resend cooldown ticks alongside the code expiry.
+  useEffect(() => {
+    if (step !== "otp" || resendRemaining <= 0) return;
+    const timer = window.setInterval(() => {
+      setResendRemaining((prev) => Math.max(0, prev - 1));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [step, resendRemaining]);
+
+  const sendCode = async (targetMobile: string) => {
+    setFormError(null);
+    setFieldError(null);
+    setIsSubmitting(true);
+    try {
+      const result = await requestOtp(targetMobile);
+      setDevCode(result.devCode);
+      setOtpIssuedAt(Date.now());
+      setResendRemaining(OTP_RESEND_SECONDS);
+      setCode("");
+      setStep("otp");
+    } catch (error) {
+      if (error instanceof AuthError) {
+        if (error.code === "invalid-mobile") setFieldError(error.message);
+        else setFormError(error.message);
+        if (error.code === "rate-limited" || error.code === "resend-cooldown") {
+          setResendRemaining(error.retryAfter ?? OTP_RESEND_SECONDS);
+        }
+      } else {
+        setFormError("ارسال کد با خطا مواجه شد. لطفاً دوباره تلاش کنید.");
+      }
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleMobileSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (isSubmitting) return;
+
+    const normalized = normalizeMobile(mobile);
+    if (!normalized) {
+      setFieldError("شماره موبایل را وارد کنید.");
+      return;
+    }
+    if (!isValidMobile(normalized)) {
+      setFieldError("شماره موبایل معتبر نیست (مثال: ۰۹۱۲۱۲۳۴۵۶۷).");
+      return;
+    }
+
+    setMobile(normalized);
+    void sendCode(normalized);
+  };
+
+  const handleVerify = async (value: string) => {
+    if (isSubmitting) return;
+    if (value.length !== OTP_LENGTH) {
+      setFormError("کد تأیید ۶ رقمی را کامل وارد کنید.");
+      return;
+    }
+
+    setFormError(null);
+    setIsSubmitting(true);
+    try {
+      const result = await verifyOtp(mobile, value);
+      if (result.status === "login") {
+        router.replace(nextPath);
+        return;
+      }
+      setStep("profile");
+      setCode("");
+    } catch (error) {
+      if (error instanceof AuthError) {
+        setFormError(error.message);
+        setCode("");
+        if (error.code === "too-many-attempts" || error.code === "expired") setDevCode(null);
+      } else {
+        setFormError("تأیید کد با خطا مواجه شد. لطفاً دوباره تلاش کنید.");
+        setCode("");
+      }
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleProfileSubmit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (isSubmitting) return;
+
+    const nameError = validateFullName(fullName);
+    if (nameError) {
+      setFieldError(nameError);
+      return;
+    }
+
+    setFieldError(null);
+    setFormError(null);
+    setIsSubmitting(true);
+    try {
+      await registerAccount(mobile, fullName);
+      router.replace(nextPath);
+    } catch (error) {
+      if (error instanceof AuthError) setFieldError(error.message);
+      else setFormError("ساخت حساب با خطا مواجه شد. لطفاً دوباره تلاش کنید.");
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleResend = () => {
+    if (resendRemaining > 0 || isSubmitting) return;
+    void sendCode(mobile);
+  };
+
+  const handleEditMobile = () => {
+    setStep("mobile");
+    setCode("");
+    setFormError(null);
+    setFieldError(null);
+    setDevCode(null);
+    setResendRemaining(0);
+  };
+
+  const switchHref = (target: AuthMode) =>
+    nextPath === "/account"
+      ? `/${target}`
+      : `/${target}?next=${encodeURIComponent(nextPath)}`;
+
+  if (!ready) {
+    return <AuthFormSkeleton fields={mode === "register" ? 3 : 2} />;
+  }
+
+  if (step === "otp") {
+    return (
+      <div className="flex flex-col gap-6">
+        <AuthCardHeader
+          icon={<LockIcon className="h-5 w-5" />}
+          title="تأیید شماره موبایل"
+          description={`کد ۶ رقمی ارسال‌شده به شماره ${toPersianDigits(mobile)} را وارد کنید.`}
+        />
+
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            void handleVerify(code);
+          }}
+          noValidate
+          className="flex flex-col gap-5"
+        >
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor="otp-code" className="text-xs font-bold text-text-primary">
+              کد تأیید
+            </label>
+            <OtpInput
+              id="otp-code"
+              value={code}
+              onChange={(value) => {
+                setCode(value);
+                if (formError) setFormError(null);
+              }}
+              length={OTP_LENGTH}
+              invalid={Boolean(formError)}
+              disabled={isSubmitting}
+              autoFocus
+              describedBy={formError ? "otp-error" : undefined}
+            />
+            {formError && (
+              <p id="otp-error" role="alert" className="text-[11px] font-bold text-rose-text">
+                {formError}
+              </p>
+            )}
+          </div>
+
+          <div className="flex items-center justify-between gap-3 text-[11px]">
+            <span className="flex items-center gap-1.5 text-text-muted">
+              <ClockIcon className="h-3.5 w-3.5" />
+              {expiryRemaining > 0 ? (
+                <span dir="ltr" className="tabular-nums">
+                  {formatCountdown(expiryRemaining)}
+                </span>
+              ) : (
+                <span className="font-bold text-rose-text">کد منقضی شد</span>
+              )}
+            </span>
+
+            <button
+              type="button"
+              onClick={handleResend}
+              disabled={resendRemaining > 0 || isSubmitting}
+              className={cn(
+                "font-bold transition-colors",
+                resendRemaining > 0
+                  ? "cursor-not-allowed text-text-muted"
+                  : "text-brand-primary hover:text-brand-dark",
+              )}
+            >
+              {resendRemaining > 0
+                ? `ارسال مجدد کد تا ${toPersianDigits(resendRemaining)} ثانیه`
+                : "ارسال مجدد کد"}
+            </button>
+          </div>
+
+          {devCode && (
+            <p className="rounded-2xl bg-surface-light px-3.5 py-2.5 text-[11px] leading-6 text-brand-dark">
+              حالت آزمایشی: پیامک واقعی ارسال نمی‌شود. کد شما{" "}
+              <span dir="ltr" className="font-bold tabular-nums">
+                {devCode}
+              </span>{" "}
+              است.
+            </p>
+          )}
+
+          <Button type="submit" size="lg" fullWidth isLoading={isSubmitting} shape="rounded">
+            تأیید و ادامه
+          </Button>
+
+          <button
+            type="button"
+            onClick={handleEditMobile}
+            className="mx-auto text-[11px] font-bold text-text-muted transition-colors hover:text-brand-primary"
+          >
+            ویرایش شماره موبایل
+          </button>
+        </form>
+      </div>
+    );
+  }
+
+  if (step === "profile") {
+    return (
+      <div className="flex flex-col gap-6">
+        <AuthCardHeader
+          icon={<UserIcon className="h-5 w-5" />}
+          title="ساخت حساب کاربری"
+          description="برای ساخت حساب، نام و نام خانوادگی خود را وارد کنید."
+        />
+
+        <form onSubmit={handleProfileSubmit} noValidate className="flex flex-col gap-4">
+          <AuthField
+            id="register-fullname"
+            label="نام و نام خانوادگی"
+            placeholder="مثلاً نازنین رضایی"
+            icon={<UserIcon className="h-4 w-4" />}
+            value={fullName}
+            onChange={(event) => {
+              setFullName(event.target.value);
+              if (fieldError) setFieldError(null);
+            }}
+            error={fieldError ?? undefined}
+            autoComplete="name"
+            autoFocus
+            disabled={isSubmitting}
+          />
+
+          <AuthField
+            id="register-mobile"
+            label="شماره موبایل"
+            dir="ltr"
+            value={toPersianDigits(mobile)}
+            readOnly
+            disabled
+            icon={<PhoneIcon className="h-4 w-4" />}
+          />
+
+          {formError && (
+            <p role="alert" className="text-[11px] font-bold text-rose-text">
+              {formError}
+            </p>
+          )}
+
+          <Button type="submit" size="lg" fullWidth isLoading={isSubmitting} shape="rounded">
+            تأیید و ساخت حساب
+          </Button>
+
+          <p className="text-center text-[11px] leading-6 text-text-muted">
+            با ساخت حساب، قوانین و شرایط استفاده از خدمات الماس اخوان را می‌پذیرید.
+          </p>
+        </form>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex flex-col gap-6">
+      <AuthCardHeader
+        icon={<LockIcon className="h-5 w-5" />}
+        title={mode === "login" ? "ورود به حساب کاربری" : "ساخت حساب کاربری"}
+        description={
+          mode === "login"
+            ? "شماره موبایل خود را وارد کنید. کد ورود را برایتان پیامک می‌کنیم."
+            : "برای ساخت حساب، شماره موبایل خود را وارد کنید."
+        }
+      />
+
+      <form onSubmit={handleMobileSubmit} noValidate className="flex flex-col gap-4">
+        <AuthField
+          id="auth-mobile"
+          label="شماره موبایل"
+          dir="ltr"
+          inputMode="tel"
+          autoComplete="tel"
+          placeholder="۰۹۱۲۱۲۳۴۵۶۷"
+          icon={<PhoneIcon className="h-4 w-4" />}
+          value={mobile}
+          onChange={(event) => {
+            setMobile(event.target.value);
+            if (fieldError) setFieldError(null);
+          }}
+          error={fieldError ?? undefined}
+          disabled={isSubmitting}
+        />
+
+        {formError && (
+          <p role="alert" className="text-[11px] font-bold text-rose-text">
+            {formError}
+          </p>
+        )}
+
+        <Button
+          type="submit"
+          size="lg"
+          fullWidth
+          isLoading={isSubmitting}
+          shape="rounded"
+          endIcon={<SendIcon className="h-4 w-4" />}
+        >
+          {mode === "login" ? "ارسال کد ورود" : "ارسال کد تأیید"}
+        </Button>
+
+        <p className="text-center text-[11px] leading-6 text-text-muted">
+          {mode === "login" ? (
+            <>
+              حساب کاربری ندارید؟{" "}
+              <a
+                href={switchHref("register")}
+                className="font-bold text-brand-primary hover:text-brand-dark"
+              >
+                ثبت‌نام
+              </a>
+            </>
+          ) : (
+            <>
+              قبلاً ثبت‌نام کرده‌اید؟{" "}
+              <a
+                href={switchHref("login")}
+                className="font-bold text-brand-primary hover:text-brand-dark"
+              >
+                ورود به حساب
+              </a>
+            </>
+          )}
+        </p>
+      </form>
+    </div>
+  );
+}

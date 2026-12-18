@@ -1,0 +1,460 @@
+"use client";
+
+import { useSearchParams } from "next/navigation";
+import { useMemo, useState } from "react";
+import {
+  AlertTriangleIcon,
+  CheckIcon,
+  EditIcon,
+  InfoIcon,
+  RefreshIcon,
+  SendIcon,
+} from "@/components/icons";
+import {
+  PasswordField,
+  SelectField,
+  TextAreaField,
+  TextField,
+  ToggleField,
+} from "@/components/admin/ui/fields";
+import { AdminFormPage, AdminFormSection } from "@/components/admin/ui/form-page";
+import { AdminModal } from "@/components/admin/ui/modal";
+import { StatusBadge } from "@/components/admin/ui/status-badge";
+import { useToast } from "@/components/admin/ui/toast";
+import { Button } from "@/components/ui/button";
+import { formatAdminNumber, formatJalaliDateTime, toPersianDigits } from "@/lib/admin/format";
+import { toCanonicalMobile } from "@/lib/mobile";
+import {
+  countSmsSegments,
+  interpolateSmsText,
+  resetSmsTemplate,
+  saveSmsConfig,
+  saveSmsTemplate,
+  smsProvider,
+  useSmsConfig,
+  useSmsLog,
+  useSmsTemplates,
+  validateSmsTemplate,
+  type SmsProviderConfig,
+  type SmsTemplateRecord,
+} from "@/lib/sms/provider";
+
+/**
+ * Site Admin SMS Provider & Templates settings (`/admin/settings/sms` — D09, D14, A04).
+ * Restricted strictly to `super_admin`. Templates saved here propagate live to
+ * `/in-store/checks`, `/in-store/settings`, `/wholesale`, checkout, and auth flows.
+ */
+export function AdminSmsSettingsView() {
+  const toast = useToast();
+  const searchParams = useSearchParams();
+  const { config } = useSmsConfig();
+  const { templates } = useSmsTemplates();
+  const { logs } = useSmsLog();
+
+  const [configDraft, setConfigDraft] = useState<SmsProviderConfig | null>(null);
+  const [testMobile, setTestMobile] = useState("09121234567");
+  const [isSendingTest, setIsSendingTest] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+
+  const requestedKey = searchParams.get("template");
+  const [editingKey, setEditingKey] = useState<string | null>(requestedKey);
+  const editingTemplate = useMemo(
+    () => (editingKey ? templates.find((t) => t.key === editingKey) ?? null : null),
+    [editingKey, templates],
+  );
+  const [tplBody, setTplBody] = useState("");
+  const [tplActive, setTplActive] = useState(true);
+  const [tplError, setTplError] = useState<string | null>(null);
+  const [initializedForKey, setInitializedForKey] = useState<string | null>(null);
+
+  if (editingTemplate && initializedForKey !== editingTemplate.key) {
+    setInitializedForKey(editingTemplate.key);
+    setTplBody(editingTemplate.body);
+    setTplActive(editingTemplate.active);
+    setTplError(null);
+  }
+
+  const form = configDraft ?? config;
+
+  const openEditor = (tpl: SmsTemplateRecord) => {
+    setEditingKey(tpl.key);
+    setInitializedForKey(tpl.key);
+    setTplBody(tpl.body);
+    setTplActive(tpl.active);
+    setTplError(null);
+  };
+
+  const closeEditor = () => {
+    setEditingKey(null);
+    setInitializedForKey(null);
+    setTplError(null);
+  };
+
+  const handleSaveConfig = async () => {
+    setIsSaving(true);
+    await new Promise((resolve) => window.setTimeout(resolve, 200));
+    saveSmsConfig({
+      provider: form.provider,
+      apiKey: form.apiKey.trim(),
+      senderNumber: form.senderNumber.trim(),
+    });
+    setConfigDraft(null);
+    setIsSaving(false);
+    return "تنظیمات پنل پیامک با موفقیت ذخیره شد.";
+  };
+
+  const handleSendTest = async () => {
+    const mobile = toCanonicalMobile(testMobile);
+    if (!mobile) {
+      toast.error("شماره موبایل آزمایشی معتبر نیست (مثال: ۰۹۱۲۱۲۳۴۵۶۷).");
+      return;
+    }
+    setIsSendingTest(true);
+    try {
+      await smsProvider.sendRaw({
+        to: mobile,
+        body: `پیامک آزمایشی از فروشگاه الماس اخوان (سرشماره ${form.senderNumber || "3000123456"})`,
+      });
+      toast.success(`پیامک آزمایشی به ${toPersianDigits(mobile)} ثبت شد (حالت Mock).`);
+    } finally {
+      setIsSendingTest(false);
+    }
+  };
+
+  const handleInsertVar = (varName: string) => {
+    setTplBody((prev) => `${prev}${prev && !prev.endsWith(" ") ? " " : ""}{${varName}}`);
+    setTplError(null);
+  };
+
+  const handleSaveTemplate = () => {
+    if (!editingTemplate) return;
+    const err = validateSmsTemplate(
+      tplBody,
+      editingTemplate.allowedVars,
+      editingTemplate.requiredVars,
+    );
+    if (err) {
+      setTplError(err);
+      return;
+    }
+    saveSmsTemplate(editingTemplate.key, {
+      body: tplBody.trim(),
+      active: tplActive,
+    });
+    toast.success(`قالب «${editingTemplate.title}» ذخیره شد و در تمام پنل‌ها فعال است.`);
+    closeEditor();
+  };
+
+  const handleResetTemplate = () => {
+    if (!editingTemplate) return;
+    resetSmsTemplate(editingTemplate.key);
+    setTplBody(editingTemplate.defaultBody);
+    setTplActive(true);
+    setTplError(null);
+    toast.info(`متن قالب «${editingTemplate.title}» به حالت پیش‌فرض بازگشت.`);
+  };
+
+  const previewText = editingTemplate
+    ? interpolateSmsText(tplBody, editingTemplate.sampleVars)
+    : "";
+  const segmentStats = countSmsSegments(previewText);
+
+  return (
+    <>
+      <AdminFormPage
+        formId="settings-sms-form"
+        title="پیامک‌ها"
+        subtitle="پیکربندی درگاه ارسال پیامک و مدیریت یکپارچه‌ی قالب پیامک‌های فروشگاه و پنل‌ها"
+        breadcrumbItems={[
+          { label: "داشبورد", href: "/admin" },
+          { label: "تنظیمات سایت", href: "/admin/settings" },
+          { label: "پیامک‌ها" },
+        ]}
+        isSaving={isSaving}
+        onSubmit={handleSaveConfig}
+        mainContent={
+          <>
+            <AdminFormSection
+              title="پنل پیامک"
+              subtitle="تنظیمات اتصال به سرویس‌دهنده‌ی پیامک (پشت رابط انتزاعی SmsProvider)"
+            >
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <SelectField
+                  id="sms-provider"
+                  label="ارائه‌دهنده پیامک"
+                  value={form.provider}
+                  onChange={(e) =>
+                    setConfigDraft({
+                      ...form,
+                      provider: e.target.value as SmsProviderConfig["provider"],
+                    })
+                  }
+                >
+                  <option value="mock">آزمایشی (Mock — فعلاً فعال)</option>
+                </SelectField>
+
+                <TextField
+                  id="sms-sender"
+                  label="شماره‌ی فرستنده"
+                  dir="ltr"
+                  placeholder="3000123456"
+                  value={form.senderNumber}
+                  onChange={(e) =>
+                    setConfigDraft({ ...form, senderNumber: e.target.value })
+                  }
+                  className="[&_input]:text-start [&_input]:font-mono [&_input]:tabular-nums"
+                />
+
+                <div className="sm:col-span-2">
+                  <PasswordField
+                    id="sms-apikey"
+                    label="کلید API پنل پیامک"
+                    dir="ltr"
+                    value={form.apiKey}
+                    onChange={(e) =>
+                      setConfigDraft({ ...form, apiKey: e.target.value })
+                    }
+                    className="[&_input]:text-start [&_input]:font-mono"
+                  />
+                </div>
+
+                <div className="sm:col-span-2 flex flex-wrap items-end gap-3 rounded-2xl border border-dashed border-brand-primary/30 bg-background/60 p-4">
+                  <div className="min-w-[200px] flex-1">
+                    <TextField
+                      id="sms-test-mobile"
+                      label="شماره‌ی گیرنده برای تست"
+                      dir="ltr"
+                      inputMode="tel"
+                      placeholder="09121234567"
+                      value={testMobile}
+                      onChange={(e) => setTestMobile(e.target.value)}
+                      className="[&_input]:text-start [&_input]:tabular-nums"
+                    />
+                  </div>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="md"
+                    isLoading={isSendingTest}
+                    onClick={handleSendTest}
+                    startIcon={<SendIcon className="h-4 w-4" />}
+                  >
+                    ارسال پیامک آزمایشی
+                  </Button>
+                </div>
+              </div>
+            </AdminFormSection>
+
+            <AdminFormSection
+              title="قالب پیامک‌ها"
+              subtitle="این قالب‌ها تنها منبع حقیقت برای فروشگاه، پنل سایت و یادآوری چک در پنل حضوری هستند."
+              bodyClassName="p-0 sm:p-0"
+            >
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[600px] text-start text-xs">
+                  <thead>
+                    <tr className="border-b border-border-subtle bg-background/60 text-[11px] text-text-muted">
+                      <th scope="col" className="px-4 py-3 text-start font-bold">عنوان قالب</th>
+                      <th scope="col" className="px-4 py-3 text-start font-bold">رویداد</th>
+                      <th scope="col" className="px-4 py-3 text-start font-bold">وضعیت</th>
+                      <th scope="col" className="px-4 py-3 text-end font-bold">عملیات</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border-subtle">
+                    {templates.map((tpl) => (
+                      <tr key={tpl.key} className="hover:bg-background/40">
+                        <td className="px-4 py-3.5">
+                          <p className="font-bold text-brand-dark">{tpl.title}</p>
+                          <p className="mt-0.5 line-clamp-1 max-w-[300px] text-[11px] text-text-muted">
+                            {tpl.body}
+                          </p>
+                        </td>
+                        <td className="px-4 py-3.5 text-text-secondary">
+                          {tpl.eventLabel}
+                        </td>
+                        <td className="px-4 py-3.5">
+                          <StatusBadge
+                            status={tpl.active ? "active" : "inactive"}
+                            size="xs"
+                          />
+                        </td>
+                        <td className="px-4 py-3.5 text-end">
+                          <Button
+                            type="button"
+                            variant="surface"
+                            size="xs"
+                            onClick={() => openEditor(tpl)}
+                            startIcon={<EditIcon className="h-3.5 w-3.5" />}
+                          >
+                            ویرایش
+                          </Button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </AdminFormSection>
+          </>
+        }
+        sideContent={
+          <>
+            <AdminFormSection title="نکته فنی">
+              <div className="flex items-start gap-2 text-xs leading-6 text-text-muted">
+                <InfoIcon className="mt-0.5 h-4 w-4 shrink-0 text-brand-primary" />
+                <p>
+                  ارسال واقعی پیامک و زمان‌بندی خودکار در فاز بک‌اند انجام می‌شود. در
+                  این نسخه همه‌ی پیامک‌ها از طریق رابط <code className="font-mono text-brand-dark">SmsProvider</code>{" "}
+                  در لاگ آزمایشی ذخیره می‌شوند.
+                </p>
+              </div>
+            </AdminFormSection>
+
+            <AdminFormSection
+              title="آخرین پیامک‌های آزمایشی"
+              subtitle={`${formatAdminNumber(logs.length)} رکورد ثبت‌شده`}
+            >
+              {logs.length === 0 ? (
+                <p className="text-xs text-text-muted">هنوز پیامکی ثبت نشده است.</p>
+              ) : (
+                <ul className="flex flex-col gap-2.5">
+                  {logs.slice(0, 5).map((entry) => (
+                    <li
+                      key={entry.id}
+                      className="rounded-2xl border border-border-subtle bg-background/60 p-3 text-[11px]"
+                    >
+                      <div className="flex items-center justify-between gap-2 text-text-muted">
+                        <span dir="ltr" className="font-bold tabular-nums text-brand-dark">
+                          {toPersianDigits(entry.to)}
+                        </span>
+                        <span className="tabular-nums">
+                          {formatJalaliDateTime(entry.sentAt)}
+                        </span>
+                      </div>
+                      <p className="mt-1.5 leading-5 text-text-secondary">
+                        {entry.body}
+                      </p>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </AdminFormSection>
+          </>
+        }
+      />
+
+      <AdminModal
+        open={Boolean(editingTemplate)}
+        onClose={closeEditor}
+        title={editingTemplate ? `ویرایش قالب «${editingTemplate.title}»` : ""}
+        description={editingTemplate?.eventLabel}
+        size="lg"
+        footer={
+          <div className="flex w-full flex-wrap items-center justify-between gap-2">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={handleResetTemplate}
+              startIcon={<RefreshIcon className="h-3.5 w-3.5" />}
+            >
+              بازگشت به متن پیش‌فرض
+            </Button>
+            <div className="flex items-center gap-2">
+              <Button type="button" variant="outline" size="sm" onClick={closeEditor}>
+                انصراف
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                onClick={handleSaveTemplate}
+                startIcon={<CheckIcon className="h-3.5 w-3.5" />}
+              >
+                ذخیره قالب
+              </Button>
+            </div>
+          </div>
+        }
+      >
+        {editingTemplate && (
+          <div className="flex flex-col gap-4">
+            <ToggleField
+              id="tpl-active"
+              label="قالب فعال باشد"
+              description="در صورت غیرفعال شدن، پیامک این رویداد ارسال نخواهد شد."
+              checked={tplActive}
+              onChange={setTplActive}
+            />
+
+            <div>
+              <span className="mb-2 block text-xs font-bold text-text-secondary">
+                متغیرهای قابل‌درج (کلیک برای افزودن به انتهای متن)
+              </span>
+              <div className="flex flex-wrap gap-2">
+                {editingTemplate.allowedVars.map((v) => {
+                  const isRequired = editingTemplate.requiredVars.includes(v);
+                  return (
+                    <button
+                      key={v}
+                      type="button"
+                      onClick={() => handleInsertVar(v)}
+                      className="rounded-full border border-brand-primary/25 bg-surface-light px-3 py-1 font-mono text-[11px] font-bold text-brand-dark transition-colors hover:bg-brand-light cursor-pointer"
+                    >
+                      {`{${v}}`}
+                      {isRequired && " *"}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <TextAreaField
+              id="tpl-body"
+              label="متن پیامک"
+              required
+              rows={4}
+              value={tplBody}
+              onChange={(e) => {
+                setTplBody(e.target.value);
+                if (tplError) setTplError(null);
+              }}
+            />
+
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-text-muted tabular-nums">
+              <span>
+                طول متن پس از جایگذاری:{" "}
+                <strong className="text-brand-dark">
+                  {formatAdminNumber(segmentStats.chars)} کاراکتر
+                </strong>
+              </span>
+              <span>
+                تعداد بخش پیامک:{" "}
+                <strong className="text-brand-dark">
+                  {formatAdminNumber(segmentStats.segments)} پیامک
+                </strong>{" "}
+                ({segmentStats.isUnicode ? "یونیکد فارسی" : "لاتین"})
+              </span>
+            </div>
+
+            {tplError && (
+              <div
+                role="alert"
+                className="flex items-start gap-2 rounded-2xl border border-rose-text/20 bg-rose-soft px-3.5 py-2.5 text-xs font-bold text-rose-text"
+              >
+                <AlertTriangleIcon className="mt-0.5 h-4 w-4 shrink-0" />
+                <span>{tplError}</span>
+              </div>
+            )}
+
+            <div className="rounded-2xl border border-border-subtle bg-background/70 p-4">
+              <p className="mb-1 text-[11px] font-bold text-text-muted">
+                پیش‌نمایش با داده‌ی نمونه:
+              </p>
+              <p className="text-xs leading-6 text-brand-dark">{previewText}</p>
+            </div>
+          </div>
+        )}
+      </AdminModal>
+    </>
+  );
+}

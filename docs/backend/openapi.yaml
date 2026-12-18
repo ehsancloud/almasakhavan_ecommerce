@@ -1,0 +1,246 @@
+openapi: 3.1.0
+info:
+  title: Almas Akhavan API
+  version: 1.0.0
+  description: Backend REST contract derived from the Almas Akhavan frontend (`src/domain/types`, `src/api/endpoints.ts`).
+servers:
+  - url: https://api.almasakhavan.ir/api/v1
+    description: Production API
+components:
+  securitySchemes:
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: almas_session
+  schemas:
+    ApiError:
+      type: object
+      required: [status, code, message]
+      properties:
+        status: { type: integer }
+        code:
+          type: string
+          enum:
+            - NETWORK_ERROR
+            - TIMEOUT
+            - UNAUTHORIZED
+            - FORBIDDEN
+            - PERMISSION_DENIED
+            - NOT_FOUND
+            - VALIDATION_ERROR
+            - CONFLICT
+            - RATE_LIMITED
+            - OUT_OF_STOCK
+            - INSUFFICIENT_STOCK
+            - PRICE_CHANGED
+            - PRICE_MISMATCH
+            - OTP_INVALID
+            - OTP_EXPIRED
+            - OTP_LOCKED
+            - PAYMENT_FAILED
+            - SERVER_ERROR
+        message: { type: string }
+        field_errors:
+          type: object
+          additionalProperties:
+            type: array
+            items: { type: string }
+        request_id: { type: string }
+    PaginationMeta:
+      type: object
+      required: [page, per_page, total, total_pages]
+      properties:
+        page: { type: integer }
+        per_page: { type: integer }
+        total: { type: integer }
+        total_pages: { type: integer }
+    AdminMeResponse:
+      type: object
+      required: [id, username, display_name, email, mobile, role, permissions]
+      properties:
+        id: { type: string }
+        username: { type: string }
+        display_name: { type: string }
+        email: { type: string, format: email }
+        mobile: { type: string, pattern: "^09\\d{9}$" }
+        role: { type: string, enum: [super_admin, writer, support] }
+        permissions:
+          type: array
+          items: { type: string }
+        last_login_at: { type: string, format: date-time }
+    CartItemDto:
+      type: object
+      required: [product_id, variant_id, quantity]
+      properties:
+        product_id: { type: string }
+        variant_id: { type: string }
+        quantity: { type: integer, minimum: 1 }
+    OrderSummaryDto:
+      type: object
+      required: [code, customer_id, customer_name, customer_mobile, status, subtotal, discount, shipping_cost, total, created_at]
+      properties:
+        code: { type: string }
+        customer_id: { type: string }
+        customer_name: { type: string }
+        customer_mobile: { type: string, pattern: "^09\\d{9}$" }
+        status:
+          type: string
+          enum: [awaiting_payment, pending_review, paid, processing, shipped, delivered, completed, cancelled]
+        subtotal: { type: integer, description: Integer Toman }
+        discount: { type: integer, description: Integer Toman }
+        shipping_cost: { type: integer, description: Integer Toman }
+        total: { type: integer, description: "subtotal - discount + shipping_cost" }
+        created_at: { type: string, format: date-time }
+    WholesaleRequestInput:
+      type: object
+      required: [full_name, mobile, city]
+      properties:
+        full_name: { type: string }
+        company_name: { type: string }
+        mobile: { type: string, pattern: "^09\\d{9}$" }
+        city: { type: string }
+        product_interest: { type: string }
+        approx_quantity: { type: string }
+        description: { type: string }
+    UploadFileResponse:
+      type: object
+      required: [id, url, file_name, mime_type, size_bytes]
+      properties:
+        id: { type: string }
+        url: { type: string, format: uri }
+        file_name: { type: string }
+        mime_type: { type: string }
+        size_bytes: { type: integer }
+paths:
+  /admin/me:
+    get:
+      summary: Current authenticated admin and permission keys
+      security: [{ cookieAuth: [] }]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdminMeResponse" }
+        "401":
+          description: Unauthorized
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiError" }
+  /products:
+    get:
+      summary: Paginated storefront product list with variants
+      parameters:
+        - name: page
+          in: query
+          schema: { type: integer, default: 1 }
+        - name: per_page
+          in: query
+          schema: { type: integer, default: 12 }
+        - name: q
+          in: query
+          schema: { type: string }
+      responses:
+        "200": { description: Paginated product list }
+  /products/{slug}:
+    get:
+      summary: Product detail by slug
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Product detail }
+        "404": { description: Not found }
+  /shipping-methods:
+    get:
+      summary: Active dynamic shipping methods (D04)
+      responses:
+        "200": { description: Active shipping method array }
+  /checkout/preview:
+    post:
+      summary: Authoritative server-side cart pricing and stock check
+      responses:
+        "200": { description: Verified pricing preview }
+        "409":
+          description: Price or stock mismatch
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiError" }
+  /checkout/orders:
+    post:
+      summary: Place order (idempotent)
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: { type: string }
+      responses:
+        "201": { description: Order created }
+  /payments/zarinpal/create:
+    post:
+      summary: Start ZarinPal payment (D13)
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Authority and redirect URL }
+  /payments/zarinpal/verify:
+    post:
+      summary: Verify ZarinPal payment callback (idempotent)
+      responses:
+        "200": { description: Verification result with refId }
+        "422":
+          description: Payment failed
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiError" }
+  /wholesale-requests:
+    post:
+      summary: Submit wholesale request from storefront (D05)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/WholesaleRequestInput" }
+      responses:
+        "201": { description: Request recorded }
+  /admin/orders:
+    get:
+      summary: Paginated admin orders list
+      security: [{ cookieAuth: [] }]
+      responses:
+        "200": { description: Paginated orders }
+  /admin/sms/templates:
+    get:
+      summary: List all 9 SMS templates (D09)
+      security: [{ cookieAuth: [] }]
+      responses:
+        "200": { description: Template list }
+  /inventory/adjust:
+    post:
+      summary: Manual stock adjustment creating immutable movement (D15)
+      security: [{ cookieAuth: [] }]
+      responses:
+        "200": { description: Stock adjusted }
+        "422": { description: Insufficient stock }
+  /uploads:
+    post:
+      summary: Multipart file upload (max 5MB, PNG/JPG/PDF)
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                file: { type: string, format: binary }
+      responses:
+        "201":
+          description: Uploaded file descriptor
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UploadFileResponse" }

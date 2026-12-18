@@ -1,0 +1,177 @@
+@import "tailwindcss";
+
+:root {
+  --brand-primary: #26750f;
+  --brand-dark: #174615;
+  --brand-light: #d7f0ba;
+  --surface-light: #f2f8e4;
+  --text-primary: #1a211c;
+  --text-muted: #6b756d;
+
+  --background: #f8fbf2;
+  --surface-card: #ffffff;
+  --border-subtle: rgba(23, 70, 21, 0.08);
+  --rose-soft: #fcecec;
+  --rose-text: #c44545;
+  --warning-soft: #fff4dc;
+  --warning-text: #8a5a00;
+  --info-soft: #e3efff;
+  --info-text: #1d4d8f;
+  --accent-purple-soft: #f1ecfa;
+  --accent-purple-text: #5b3b96;
+  --brand-deep: #123310;
+  --brand-surface-from: #1d4016;
+  --brand-surface-via: #234d1c;
+  --brand-surface-to: #2a5a22;
+  --disabled-bg: #ebecee;
+  --disabled-text: #8e9590;
+}
+
+@theme inline {
+  --color-brand-primary: var(--brand-primary);
+  --color-brand-dark: var(--brand-dark);
+  --color-brand-light: var(--brand-light);
+  --color-brand-deep: var(--brand-deep);
+  --color-brand-surface-from: var(--brand-surface-from);
+  --color-brand-surface-via: var(--brand-surface-via);
+  --color-brand-surface-to: var(--brand-surface-to);
+  --color-surface-light: var(--surface-light);
+  --color-text-primary: var(--text-primary);
+  --color-text-muted: var(--text-muted);
+
+  --color-background: var(--background);
+  --color-surface-card: var(--surface-card);
+  --color-border-subtle: var(--border-subtle);
+  --color-rose-soft: var(--rose-soft);
+  --color-rose-text: var(--rose-text);
+  --color-warning-soft: var(--warning-soft);
+  --color-warning-text: var(--warning-text);
+  --color-info-soft: var(--info-soft);
+  --color-info-text: var(--info-text);
+  --color-accent-purple-soft: var(--accent-purple-soft);
+  --color-accent-purple-text: var(--accent-purple-text);
+  --color-disabled-bg: var(--disabled-bg);
+  --color-disabled-text: var(--disabled-text);
+
+  --font-sans: var(--font-modam), system-ui, -apple-system, sans-serif;
+
+  --shadow-card: 0 10px 30px -6px rgba(23, 70, 21, 0.07),
+    0 2px 10px -2px rgba(23, 70, 21, 0.04);
+  --shadow-card-hover: 0 18px 40px -8px rgba(23, 70, 21, 0.13),
+    0 4px 14px -2px rgba(23, 70, 21, 0.06);
+}
+
+@keyframes qty-pop {
+  0% {
+    transform: scale(0.84);
+    opacity: 0.5;
+  }
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+@keyframes search-dropdown {
+  0% {
+    transform: translateY(-6px);
+    opacity: 0;
+  }
+  100% {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+@keyframes section-swap {
+  0% {
+    transform: translateY(10px);
+    opacity: 0;
+  }
+  100% {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .search-dropdown-anim,
+  .section-swap-anim {
+    animation: none;
+  }
+}
+
+/* Scroll reveal (see components/about/reveal.tsx) */
+[data-reveal] {
+  transition:
+    opacity 700ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 700ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+[data-reveal="hidden"] {
+  opacity: 0;
+  transform: translateY(24px);
+}
+
+[data-reveal="visible"] {
+  opacity: 1;
+  transform: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-reveal] {
+    opacity: 1 !important;
+    transform: none !important;
+    transition: none;
+  }
+}
+
+/* Dual-handle price slider inputs */
+.price-range-input {
+  -webkit-appearance: none;
+  appearance: none;
+  pointer-events: none;
+  background: transparent;
+}
+
+.price-range-input::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  pointer-events: auto;
+  height: 18px;
+  width: 18px;
+  border-radius: 9999px;
+  background-color: #ffffff;
+  border: 2.5px solid #26750f;
+  box-shadow: 0 2px 6px rgba(23, 70, 21, 0.18);
+  cursor: pointer;
+  transition: transform 150ms ease, border-color 150ms ease;
+}
+
+.price-range-input::-webkit-slider-thumb:hover {
+  transform: scale(1.1);
+  border-color: #174615;
+}
+
+.price-range-input::-moz-range-thumb {
+  pointer-events: auto;
+  height: 18px;
+  width: 18px;
+  border-radius: 9999px;
+  background-color: #ffffff;
+  border: 2.5px solid #26750f;
+  box-shadow: 0 2px 6px rgba(23, 70, 21, 0.18);
+  cursor: pointer;
+  transition: transform 150ms ease, border-color 150ms ease;
+}
+
+.price-range-input::-moz-range-thumb:hover {
+  transform: scale(1.1);
+  border-color: #174615;
+}
+
+body {
+  background-color: var(--background);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+}

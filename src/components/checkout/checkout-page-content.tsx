@@ -1,0 +1,630 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+import { useState, type FormEvent, type ReactNode } from "react";
+import { CheckoutSteps } from "@/components/checkout/checkout-steps";
+import { CheckoutSummaryCard } from "@/components/checkout/checkout-summary-card";
+import { SelectField, TextAreaField, TextField } from "@/components/checkout/checkout-fields";
+import {
+  ArrowLeftIcon,
+  CreditCardIcon,
+  MailIcon,
+  MapPinIcon,
+  PhoneIcon,
+  TruckIcon,
+  UserIcon,
+} from "@/components/icons";
+import { Header } from "@/components/layout/header";
+import { Button } from "@/components/ui/button";
+import { useCart } from "@/context/cart-context";
+import {
+  IRAN_PROVINCES,
+  PAYMENT_GATEWAYS,
+  type PaymentGatewayId,
+} from "@/data/checkout";
+import {
+  getEffectiveShippingCost,
+  useShippingMethods,
+} from "@/lib/shipping/store";
+import { useSearchParams } from "next/navigation";
+import { CheckIcon, ShieldCheckIcon } from "@/components/icons";
+import { OtpInput } from "@/components/auth/otp-input";
+import { useCountdown } from "@/components/auth/use-countdown";
+import {
+  findUnifiedCustomerByMobile,
+  upsertUnifiedCustomerByMobile,
+  useUnifiedCustomers,
+} from "@/lib/customers/unified-store";
+import { createOnlineAdminOrder } from "@/lib/admin/orders-store";
+import {
+  OTP_LENGTH,
+  OTP_TTL_SECONDS,
+  registerAccount,
+  requestOtp,
+  useAuth,
+  verifyOtp,
+} from "@/lib/auth";
+import { toCanonicalMobile } from "@/lib/mobile";
+import { IS_SMS_MOCK_MODE, MOCK_OTP_CODE } from "@/lib/sms/provider";
+import { cn } from "@/lib/cn";
+import { formatPrice, toEnglishDigits, toPersianDigits } from "@/lib/format";
+import {
+  EMPTY_CHECKOUT_FORM,
+  generateOrderCode,
+  isShippingAvailable,
+  saveLastOrder,
+  validateCheckoutForm,
+  type CheckoutFormErrors,
+  type CheckoutFormValues,
+  type OrderSnapshot,
+} from "@/lib/order";
+import { initiatePayment } from "@/lib/payment";
+import { saveAccountOrder } from "@/lib/account-orders";
+
+const FIELD_ORDER: (keyof CheckoutFormValues)[] = [
+  "firstName", "lastName", "mobile", "email", "province", "city", "postalCode", "address",
+];
+
+const SHOW_DEV_PANEL = process.env.NODE_ENV !== "production";
+
+function nowMs(): number {
+  return Date.now();
+}
+
+function SectionCard({
+  step, icon, title, children,
+}: { step: number; icon: ReactNode; title: string; children: ReactNode }) {
+  return (
+    <section
+      aria-label={title}
+      className="rounded-[24px] border border-border-subtle bg-white p-5 shadow-card sm:p-6"
+    >
+      <div className="mb-4 flex items-center gap-3">
+        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-brand-primary text-white">
+          {icon}
+        </span>
+        <h2 className="text-base font-bold text-brand-dark sm:text-lg">
+          {step}. {title}
+        </h2>
+      </div>
+      {children}
+    </section>
+  );
+}
+
+const OPTION_CARD =
+  "relative flex cursor-pointer items-start gap-3 rounded-2xl border border-border-subtle bg-background/60 p-3.5 transition-colors has-checked:border-brand-primary has-checked:bg-surface-light has-focus-visible:ring-4 has-focus-visible:ring-brand-primary/25 has-disabled:cursor-not-allowed has-disabled:opacity-55";
+
+function RadioDot() {
+  return (
+    <span
+      aria-hidden="true"
+      className="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border-2 border-brand-primary/40 peer-checked:border-brand-primary after:h-2 after:w-2 after:rounded-full after:bg-brand-primary after:opacity-0 peer-checked:after:opacity-100"
+    />
+  );
+}
+
+/**
+ * Checkout page: recipient info → address → shipping method → gateway → pay.
+ * Payment goes through `initiatePayment` (lib/payment.ts), a mock until the backend exists.
+ */
+export function CheckoutPageContent() {
+  const router = useRouter();
+  const { items, totalCount, subtotal } = useCart();
+  const { user } = useAuth();
+  const { customers: unifiedCustomers } = useUnifiedCustomers();
+  const { activeMethods: shippingMethods } = useShippingMethods();
+  const searchParams = useSearchParams();
+  const retryOrderCode = searchParams.get("retry");
+
+  const matchedProfile = user
+    ? unifiedCustomers.find((c) => c.mobile === toCanonicalMobile(user.mobile))
+    : null;
+
+  const [draft, setDraft] = useState<Partial<CheckoutFormValues>>({});
+  const [selectedAddressId, setSelectedAddressId] = useState<string>("");
+
+  const savedDefaultAddr = matchedProfile?.addresses[0];
+  const resolvedAddressId = selectedAddressId || savedDefaultAddr?.id || "";
+  const values: CheckoutFormValues = {
+    ...EMPTY_CHECKOUT_FORM,
+    firstName: draft.firstName ?? (user ? user.fullName.split(" ")[0] ?? "" : ""),
+    lastName: draft.lastName ?? (user ? user.fullName.split(" ").slice(1).join(" ") : ""),
+    mobile: draft.mobile ?? (user?.mobile ?? ""),
+    email: draft.email ?? (matchedProfile?.email ?? ""),
+    province: draft.province ?? (savedDefaultAddr?.province ?? matchedProfile?.province ?? ""),
+    city: draft.city ?? (savedDefaultAddr?.city ?? matchedProfile?.city ?? ""),
+    postalCode: draft.postalCode ?? (savedDefaultAddr?.postalCode ?? matchedProfile?.postalCode ?? ""),
+    address: draft.address ?? (savedDefaultAddr?.street ?? matchedProfile?.address ?? ""),
+    notes: draft.notes ?? "",
+  };
+  const [errors, setErrors] = useState<CheckoutFormErrors>({});
+  const [shippingId, setShippingId] = useState<string>("");
+  const [gatewayId, setGatewayId] = useState<PaymentGatewayId>("zarinpal");
+  const [isPaying, setIsPaying] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+
+  // Guest OTP verification (Step 4 — D03 / A01)
+  const [otpSent, setOtpSent] = useState(false);
+  const [otpVerified, setOtpVerified] = useState(false);
+  const [otpCode, setOtpCode] = useState("");
+  const [otpIssuedAt, setOtpIssuedAt] = useState(0);
+  const [otpMessage, setOtpMessage] = useState<string | null>(null);
+  const [otpBusy, setOtpBusy] = useState(false);
+  const otpRemaining = useCountdown(OTP_TTL_SECONDS, otpIssuedAt);
+
+  const canonicalMobile = toCanonicalMobile(values.mobile);
+  const existingByMobile =
+    !user && canonicalMobile ? findUnifiedCustomerByMobile(canonicalMobile) : null;
+  const requiresOtp = !user && !otpVerified;
+
+  // Read live active shipping methods from the shared settings store (D04 / A07).
+  const selectedMethod =
+    shippingMethods.find((m) => m.id === shippingId && isShippingAvailable(m, values)) ??
+    shippingMethods.find((m) => isShippingAvailable(m, values)) ??
+    shippingMethods[0] ??
+    null;
+  const shippingCost = selectedMethod
+    ? getEffectiveShippingCost(selectedMethod, subtotal)
+    : 0;
+
+  const update = (key: keyof CheckoutFormValues, value: string) => {
+    setDraft((prev) => ({ ...prev, [key]: value }));
+    setErrors((prev) => (prev[key] ? { ...prev, [key]: undefined } : prev));
+  };
+
+  const handleSendGuestOtp = async () => {
+    const mobile = toCanonicalMobile(values.mobile);
+    if (!mobile) {
+      setErrors((prev) => ({
+        ...prev,
+        mobile: "شماره موبایل معتبر نیست (مثال: ۰۹۱۲۱۲۳۴۵۶۷).",
+      }));
+      return;
+    }
+    setOtpBusy(true);
+    setOtpMessage(null);
+    setSubmitError(null);
+    try {
+      await requestOtp(mobile);
+      setOtpSent(true);
+      setOtpCode("");
+      setOtpIssuedAt(nowMs());
+      setOtpMessage(
+        existingByMobile
+          ? "این شماره قبلاً ثبت شده؛ با تأیید کد وارد حساب خود می‌شوید."
+          : "کد تأیید پیامکی برای ایجاد حساب کاربری ارسال شد.",
+      );
+    } catch (err) {
+      setSubmitError(err instanceof Error ? err.message : "خطا در ارسال کد تأیید.");
+    } finally {
+      setOtpBusy(false);
+    }
+  };
+
+  const handleVerifyGuestOtp = async () => {
+    const mobile = toCanonicalMobile(values.mobile);
+    if (!mobile || otpCode.length !== OTP_LENGTH) {
+      setSubmitError("لطفاً کد تأیید ۶ رقمی را کامل وارد کنید.");
+      return;
+    }
+    setOtpBusy(true);
+    setSubmitError(null);
+    try {
+      const result = await verifyOtp(mobile, otpCode);
+      const fullName = `${values.firstName} ${values.lastName}`.trim() || "مشتری آنلاین";
+      if (result.status === "needs-profile") {
+        await registerAccount(mobile, fullName);
+      }
+      upsertUnifiedCustomerByMobile({
+        fullName,
+        mobile,
+        channel: "online",
+        email: values.email,
+        province: values.province,
+        city: values.city,
+        address: values.address,
+        postalCode: toEnglishDigits(values.postalCode).replace(/\s|-/g, ""),
+      });
+      setOtpVerified(true);
+      setOtpMessage("شماره موبایل با موفقیت تأیید شد و حساب شما آماده است.");
+    } catch (err) {
+      setSubmitError(err instanceof Error ? err.message : "کد تأیید نامعتبر است.");
+    } finally {
+      setOtpBusy(false);
+    }
+  };
+
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (isPaying || items.length === 0) return;
+
+    const nextErrors = validateCheckoutForm(values);
+    setErrors(nextErrors);
+    const firstInvalid = FIELD_ORDER.find((key) => nextErrors[key]);
+    if (firstInvalid) {
+      document.getElementById(`checkout-${firstInvalid}`)?.focus();
+      return;
+    }
+
+    if (requiresOtp) {
+      setSubmitError("برای ادامه‌ی خرید مهمان، لطفاً ابتدا شماره‌ی موبایل خود را با کد OTP تأیید کنید.");
+      return;
+    }
+
+    if (!selectedMethod) {
+      setSubmitError("در حال حاضر روش ارسال فعالی برای این نشانی موجود نیست.");
+      return;
+    }
+
+    const cleanMobile = toCanonicalMobile(values.mobile) ?? toEnglishDigits(values.mobile).replace(/\s|-/g, "");
+    const cleanPostal = toEnglishDigits(values.postalCode).replace(/\s|-/g, "");
+    const fullName = `${values.firstName} ${values.lastName}`.trim();
+
+    // Ensure unified customer record exists and carries the latest channel & address (D02 / D03).
+    const { customer: unifiedCustomer } = upsertUnifiedCustomerByMobile({
+      fullName,
+      mobile: cleanMobile,
+      channel: "online",
+      email: values.email,
+      province: values.province,
+      city: values.city,
+      address: values.address,
+      postalCode: cleanPostal,
+    });
+
+    const orderCode = retryOrderCode || generateOrderCode();
+    const order: OrderSnapshot = {
+      code: orderCode,
+      createdAt: new Date().toISOString(),
+      items,
+      subtotal,
+      shippingCost,
+      total: subtotal + shippingCost,
+      shippingMethodId: selectedMethod.id,
+      shippingMethodTitle: selectedMethod.title,
+      gatewayId,
+      customer: {
+        ...values,
+        mobile: cleanMobile,
+        postalCode: cleanPostal,
+      },
+    };
+
+    setSubmitError(null);
+    setIsPaying(true);
+    saveLastOrder(order);
+    saveAccountOrder(order, user?.id ?? unifiedCustomer.id);
+
+    // Sync into admin orders store so both `/admin` and `/in-store` unified customer profiles show it (AC #2).
+    createOnlineAdminOrder({
+      code: order.code,
+      customerId: unifiedCustomer.id,
+      customerName: fullName,
+      customerMobile: cleanMobile,
+      paymentMethod: "زرین‌پال (آنلاین)",
+      shippingMethod: selectedMethod.title,
+      shippingAddress: `${values.province}، ${values.city}، ${values.address}`,
+      createdAt: order.createdAt,
+      status: "pending_review",
+      items: items.map((it) => ({
+        productId: it.productId ?? it.id,
+        variantId: it.variantId,
+        sku: it.sku,
+        title: it.title,
+        weight: it.weightLabel,
+        quantity: it.quantity,
+        unitPrice: it.unitPrice,
+        image: it.image,
+      })),
+      subtotal,
+      discount: 0,
+      shippingCost,
+      total: order.total,
+      timelineDates: {
+        submittedAt: order.createdAt,
+        paidAt: null,
+        preparingAt: null,
+        deliveredAt: null,
+      },
+    });
+
+    try {
+      const { redirectUrl } = await initiatePayment(order);
+      if (redirectUrl.startsWith("/")) {
+        router.push(redirectUrl);
+      } else {
+        window.location.assign(redirectUrl);
+      }
+    } catch {
+      setIsPaying(false);
+      setSubmitError("اتصال به درگاه پرداخت برقرار نشد. لطفاً دوباره تلاش کنید.");
+    }
+  };
+
+  return (
+    <>
+      <Header activePath="/cart" cartCount={totalCount} sticky />
+
+      <main className="mx-auto flex w-full max-w-7xl flex-1 flex-col gap-6 px-4 pt-[92px] pb-14 sm:gap-8 sm:px-6 sm:pt-[110px] sm:pb-20 lg:px-10">
+        <CheckoutSteps current={2} />
+
+        {items.length === 0 ? (
+          <div className="flex flex-col items-center gap-3 rounded-[24px] border border-border-subtle bg-white px-6 py-16 text-center shadow-card">
+            <p className="text-base font-bold text-brand-dark">سبد خرید شما خالی است.</p>
+            <p className="text-xs text-text-muted sm:text-sm">برای تکمیل خرید، ابتدا محصولی به سبد اضافه کنید.</p>
+            <Button href="/products" size="sm" className="mt-1 px-6" endIcon={<ArrowLeftIcon className="h-3.5 w-3.5" />}>
+              مشاهده محصولات
+            </Button>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,1fr)_360px]">
+            <form id="checkout-form" onSubmit={handleSubmit} noValidate className="flex flex-col gap-5">
+              <SectionCard step={1} icon={<UserIcon className="h-4 w-4" />} title="مشخصات گیرنده">
+                <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+                  <TextField id="checkout-firstName" label="نام" required autoComplete="given-name"
+                    value={values.firstName} onChange={(e) => update("firstName", e.target.value)} error={errors.firstName} />
+                  <TextField id="checkout-lastName" label="نام خانوادگی" required autoComplete="family-name"
+                    value={values.lastName} onChange={(e) => update("lastName", e.target.value)} error={errors.lastName} />
+                  <TextField id="checkout-mobile" label="شماره موبایل" required type="tel" inputMode="tel" dir="ltr"
+                    autoComplete="tel" placeholder="۰۹۱۲۱۲۳۴۵۶۷" icon={<PhoneIcon className="h-4 w-4" />}
+                    value={values.mobile} onChange={(e) => update("mobile", e.target.value)} error={errors.mobile}
+                    hint="اطلاعات سفارش و کد رهگیری به این شماره اطلاع داده می‌شود." />
+                  <TextField id="checkout-email" label="ایمیل (اختیاری)" type="email" dir="ltr"
+                    autoComplete="email" icon={<MailIcon className="h-4 w-4" />}
+                    value={values.email} onChange={(e) => update("email", e.target.value)} error={errors.email} />
+                </div>
+              </SectionCard>
+
+              <SectionCard step={2} icon={<MapPinIcon className="h-4 w-4" />} title="آدرس تحویل">
+                {user && matchedProfile && matchedProfile.addresses.length > 0 && (
+                  <div className="mb-4 flex flex-col gap-2">
+                    <span className="text-xs font-bold text-text-secondary">
+                      انتخاب از آدرس‌های ذخیره‌شده
+                    </span>
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      {matchedProfile.addresses.map((addr) => (
+                        <label
+                          key={addr.id}
+                          className={cn(OPTION_CARD, "py-2.5")}
+                        >
+                          <input
+                            type="radio"
+                            name="saved-address"
+                            className="peer sr-only"
+                            checked={resolvedAddressId === addr.id}
+                            onChange={() => {
+                              setSelectedAddressId(addr.id);
+                              setDraft((prev) => ({
+                                ...prev,
+                                province: addr.province,
+                                city: addr.city,
+                                postalCode: addr.postalCode,
+                                address: addr.street,
+                              }));
+                              setErrors((prev) => ({
+                                ...prev,
+                                province: undefined,
+                                city: undefined,
+                                postalCode: undefined,
+                                address: undefined,
+                              }));
+                            }}
+                          />
+                          <RadioDot />
+                          <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                            <span className="text-xs font-bold text-brand-dark">
+                              {addr.label}
+                            </span>
+                            <span className="truncate text-[11px] text-text-muted">
+                              {addr.province}، {addr.city} — {addr.street}
+                            </span>
+                          </span>
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+                )}
+                <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+                  <SelectField id="checkout-province" label="استان" required autoComplete="address-level1"
+                    value={values.province} onChange={(e) => update("province", e.target.value)} error={errors.province}>
+                    <option value="">انتخاب استان</option>
+                    {IRAN_PROVINCES.map((p) => (
+                      <option key={p} value={p}>{p}</option>
+                    ))}
+                  </SelectField>
+                  <TextField id="checkout-city" label="شهر" required autoComplete="address-level2"
+                    value={values.city} onChange={(e) => update("city", e.target.value)} error={errors.city} />
+                  <TextField id="checkout-postalCode" label="کدپستی" required inputMode="numeric" dir="ltr"
+                    maxLength={10} autoComplete="postal-code" className="sm:col-span-2"
+                    value={values.postalCode} onChange={(e) => update("postalCode", e.target.value)} error={errors.postalCode}
+                    hint="کدپستی ۱۰ رقمی بدون خط تیره." />
+                  <TextAreaField id="checkout-address" label="آدرس کامل" required rows={3} autoComplete="street-address"
+                    className="sm:col-span-2" placeholder="خیابان، کوچه، پلاک، واحد"
+                    value={values.address} onChange={(e) => update("address", e.target.value)} error={errors.address} />
+                  <TextAreaField id="checkout-notes" label="توضیحات سفارش (اختیاری)" rows={2}
+                    className="sm:col-span-2" value={values.notes} onChange={(e) => update("notes", e.target.value)} />
+                </div>
+              </SectionCard>
+
+              <SectionCard step={3} icon={<TruckIcon className="h-4 w-4" />} title="نوع ارسال">
+                <div role="radiogroup" aria-label="نوع ارسال" className="flex flex-col gap-2.5">
+                  {shippingMethods.length === 0 ? (
+                    <p className="rounded-2xl bg-warning-soft px-4 py-3 text-xs font-bold text-warning-text">
+                      هیچ روش ارسال فعالی در تنظیمات سایت تعریف نشده است.
+                    </p>
+                  ) : (
+                    shippingMethods.map((method) => {
+                      const available = isShippingAvailable(method, values);
+                      const effectiveCost = getEffectiveShippingCost(method, subtotal);
+                      return (
+                        <label key={method.id} className={OPTION_CARD}>
+                          <input
+                            type="radio"
+                            name="shipping"
+                            className="peer sr-only"
+                            value={method.id}
+                            disabled={!available}
+                            checked={selectedMethod?.id === method.id}
+                            onChange={() => setShippingId(method.id)}
+                          />
+                          <RadioDot />
+                          <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                            <span className="text-sm font-bold text-text-primary">{method.title}</span>
+                            <span className="text-[11px] text-text-muted">
+                              {method.description}
+                              {method.eta ? ` · ${method.eta}` : ""}
+                            </span>
+                            {method.freeShippingThreshold && method.freeShippingThreshold > 0 && effectiveCost > 0 && (
+                              <span className="text-[10px] font-bold text-brand-primary">
+                                ارسال رایگان برای سفارش‌های بالای {formatPrice(method.freeShippingThreshold)} تومان
+                              </span>
+                            )}
+                            {!available && (
+                              <span className="text-[11px] font-bold text-rose-text">
+                                {method.allowedCity
+                                  ? `فقط برای ${method.allowedProvince ? `${method.allowedProvince}، ` : ""}${method.allowedCity}`
+                                  : `فقط برای استان ${method.allowedProvince}`}
+                              </span>
+                            )}
+                          </span>
+                          <span className="shrink-0 text-xs font-bold text-brand-primary tabular-nums">
+                            {effectiveCost === 0 ? "رایگان" : `${formatPrice(effectiveCost)} تومان`}
+                          </span>
+                        </label>
+                      );
+                    })
+                  )}
+                </div>
+              </SectionCard>
+
+              <SectionCard step={4} icon={<ShieldCheckIcon className="h-4 w-4" />} title="تأیید موبایل و حساب کاربری">
+                {user || otpVerified ? (
+                  <div className="flex items-center gap-2 rounded-2xl bg-brand-light/70 px-4 py-3 text-xs font-bold text-brand-dark">
+                    <CheckIcon className="h-4 w-4 shrink-0 text-brand-primary" />
+                    <span>
+                      {user
+                        ? `وارد‌شده با حساب ${user.fullName} (${toPersianDigits(user.mobile)}) — نیازی به کد تأیید نیست.`
+                        : otpMessage ?? "شماره موبایل شما تأیید شد و حساب کاربری آماده است."}
+                    </span>
+                  </div>
+                ) : (
+                  <div className="flex flex-col gap-3">
+                    {existingByMobile && (
+                      <p className="rounded-2xl border border-warning-text/20 bg-warning-soft px-4 py-2.5 text-xs font-bold text-warning-text">
+                        این شماره قبلاً ثبت شده است؛ با تأیید کد OTP وارد حساب خود می‌شوید و سفارش در پرونده‌ی شما ذخیره خواهد شد.
+                      </p>
+                    )}
+
+                    {!otpSent ? (
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <p className="text-xs text-text-muted">
+                          برای ساخت حساب یا ورود به پرونده‌ی قبلی، کد تأیید پیامکی به شماره‌ی واردشده ارسال می‌شود.
+                        </p>
+                        <Button
+                          type="button"
+                          size="sm"
+                          isLoading={otpBusy}
+                          onClick={handleSendGuestOtp}
+                        >
+                          ارسال کد تأیید
+                        </Button>
+                      </div>
+                    ) : (
+                      <div className="flex flex-col gap-3">
+                        <OtpInput
+                          id="guest-checkout-otp"
+                          length={OTP_LENGTH}
+                          value={otpCode}
+                          onChange={setOtpCode}
+                          disabled={otpBusy}
+                        />
+                        {IS_SMS_MOCK_MODE && (
+                          <p className="text-[11px] font-bold text-brand-primary">
+                            حالت آزمایشی (Mock): کد تأیید {toPersianDigits(MOCK_OTP_CODE)}
+                          </p>
+                        )}
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-[11px] text-text-muted tabular-nums">
+                            {otpRemaining > 0
+                              ? `اعتبار: ${toPersianDigits(otpRemaining)} ثانیه`
+                              : "کد منقضی شده"}
+                          </span>
+                          <div className="flex items-center gap-2">
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="xs"
+                              disabled={otpRemaining > 0 || otpBusy}
+                              onClick={handleSendGuestOtp}
+                            >
+                              ارسال مجدد
+                            </Button>
+                            <Button
+                              type="button"
+                              size="sm"
+                              isLoading={otpBusy}
+                              onClick={handleVerifyGuestOtp}
+                            >
+                              تأیید و ادامه
+                            </Button>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </SectionCard>
+
+              <SectionCard step={5} icon={<CreditCardIcon className="h-4 w-4" />} title="درگاه پرداخت آنلاین (زرین‌پال)">
+                <div role="radiogroup" aria-label="درگاه پرداخت" className="grid grid-cols-1 gap-2.5">
+                  {PAYMENT_GATEWAYS.filter((g) => g.id === "zarinpal").map((gateway) => (
+                    <label key={gateway.id} className={cn(OPTION_CARD, "items-center")}>
+                      <input
+                        type="radio"
+                        name="gateway"
+                        className="peer sr-only"
+                        value={gateway.id}
+                        checked={gatewayId === gateway.id}
+                        onChange={() => setGatewayId(gateway.id)}
+                      />
+                      <RadioDot />
+                      <span className="flex min-w-0 flex-col gap-0.5">
+                        <span className="text-sm font-bold text-text-primary">{gateway.title}</span>
+                        <span className="text-[11px] text-text-muted">{gateway.description}</span>
+                      </span>
+                    </label>
+                  ))}
+                </div>
+              </SectionCard>
+
+              {SHOW_DEV_PANEL && (
+                <p className="rounded-2xl border border-dashed border-brand-primary/35 bg-surface-light px-4 py-3 text-xs text-brand-dark">
+                  حالت آزمایشی (فقط در توسعه): پس از ثبت سفارش به صفحه‌ی شبیه‌سازی درگاه زرین‌پال هدایت می‌شوید و می‌توانید نتیجه‌ی «موفق / ناموفق / انصراف» را انتخاب کنید.
+                </p>
+              )}
+
+              {submitError && (
+                <p role="alert" className="rounded-2xl bg-rose-soft px-4 py-3 text-xs font-bold text-rose-text">
+                  {submitError}
+                </p>
+              )}
+
+              <Button href="/cart" variant="ghost" size="sm" className="self-start">
+                بازگشت به سبد خرید
+              </Button>
+            </form>
+
+            <CheckoutSummaryCard
+              items={items}
+              subtotal={subtotal}
+              shippingCost={shippingCost}
+              isPaying={isPaying}
+              className="lg:sticky lg:top-24"
+            />
+          </div>
+        )}
+      </main>
+    </>
+  );
+}

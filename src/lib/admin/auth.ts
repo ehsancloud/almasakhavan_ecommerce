@@ -1,0 +1,508 @@
+"use client";
+
+import { useSyncExternalStore } from "react";
+import { APP_CONFIG } from "@/config/app";
+import { STORAGE_KEYS } from "@/lib/config/storage-keys";
+import { toEnglishDigits } from "@/lib/format";
+import {
+  IS_SMS_MOCK_MODE,
+  MOCK_OTP_CODE,
+  smsProvider,
+} from "@/lib/sms/provider";
+import type { AdminRole, AdminSession, AdminUser } from "@/lib/admin/types";
+
+/**
+ * ADMIN AUTH ADAPTER (mock) — mandatory 2FA OTP on EVERY login (D01, A10).
+ * Pending OTP state is NEVER considered an authenticated session.
+ */
+
+const ADMIN_SESSION_KEY = STORAGE_KEYS.adminSession;
+const ADMIN_PENDING_OTP_KEY = STORAGE_KEYS.adminPendingOtp;
+const ADMIN_REMEMBER_USER_KEY = STORAGE_KEYS.adminRememberUser;
+const ADMIN_AUTH_EVENT = "almasakhavan:admin-auth";
+
+export const ADMIN_OTP_LENGTH = APP_CONFIG.otp.length;
+export const ADMIN_OTP_TTL_SECONDS = APP_CONFIG.otp.ttlSeconds;
+export const ADMIN_OTP_MAX_ATTEMPTS = APP_CONFIG.otp.maxAttempts;
+export const ADMIN_OTP_LOCKOUT_SECONDS = APP_CONFIG.otp.lockoutSeconds;
+export const ADMIN_IDLE_TIMEOUT_MS = APP_CONFIG.auth.adminIdleTimeoutMs;
+
+export interface DemoAdminAccount {
+  id: string;
+  username: string;
+  password: string;
+  role: AdminRole;
+  displayName: string;
+  email: string;
+  mobile: string;
+}
+
+/** Matched 1:1 with `DEFAULT_PANEL_ADMINS` mobile numbers. */
+export const DEMO_ADMIN_ACCOUNTS: readonly DemoAdminAccount[] = [
+  {
+    id: "adm_super",
+    username: "admin",
+    password: "admin123",
+    role: "super_admin",
+    displayName: "مدیر ارشد",
+    email: "admin@almasakhavan.ir",
+    mobile: "09120001122",
+  },
+  {
+    id: "adm_writer",
+    username: "writer",
+    password: "writer123",
+    role: "writer",
+    displayName: "مدیر محتوا",
+    email: "content@almasakhavan.ir",
+    mobile: "09123334455",
+  },
+  {
+    id: "adm_support",
+    username: "support",
+    password: "support123",
+    role: "support",
+    displayName: "پشتیبان فروشگاه",
+    email: "support@almasakhavan.ir",
+    mobile: "09126667788",
+  },
+];
+
+export interface PendingAdminOtp {
+  accountId: string;
+  username: string;
+  displayName: string;
+  role: AdminRole;
+  email: string;
+  mobile: string;
+  rememberMe: boolean;
+  code: string;
+  sentAt: number;
+  expiresAt: number;
+  attemptsLeft: number;
+  lockedUntil: number | null;
+}
+
+export class AdminAuthError extends Error {
+  code:
+    | "empty-credentials"
+    | "invalid-credentials"
+    | "otp-missing"
+    | "otp-invalid"
+    | "otp-expired"
+    | "otp-locked";
+  retryAfterSeconds?: number;
+  attemptsLeft?: number;
+
+  constructor(
+    code: AdminAuthError["code"],
+    message: string,
+    extra?: { retryAfterSeconds?: number; attemptsLeft?: number },
+  ) {
+    super(message);
+    this.name = "AdminAuthError";
+    this.code = code;
+    this.retryAfterSeconds = extra?.retryAfterSeconds;
+    this.attemptsLeft = extra?.attemptsLeft;
+  }
+}
+
+function emitAdminAuthChange() {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(new Event(ADMIN_AUTH_EVENT));
+}
+
+function readPendingChallenge(): PendingAdminOtp | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.sessionStorage.getItem(ADMIN_PENDING_OTP_KEY);
+    return raw ? (JSON.parse(raw) as PendingAdminOtp) : null;
+  } catch {
+    return null;
+  }
+}
+
+function writePendingChallenge(challenge: PendingAdminOtp | null) {
+  if (typeof window === "undefined") return;
+  try {
+    if (challenge) {
+      window.sessionStorage.setItem(ADMIN_PENDING_OTP_KEY, JSON.stringify(challenge));
+    } else {
+      window.sessionStorage.removeItem(ADMIN_PENDING_OTP_KEY);
+    }
+  } catch {
+    // Ignore storage errors.
+  }
+}
+
+export function getRememberedAdminUsername(): string {
+  if (typeof window === "undefined") return "";
+  try {
+    return window.localStorage.getItem(ADMIN_REMEMBER_USER_KEY) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+function readStoredSession(): AdminSession | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw =
+      window.localStorage.getItem(ADMIN_SESSION_KEY) ??
+      window.sessionStorage.getItem(ADMIN_SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<AdminSession>;
+    if (
+      !parsed ||
+      typeof parsed.userId !== "string" ||
+      typeof parsed.role !== "string" ||
+      !parsed.username ||
+      !parsed.displayName ||
+      !parsed.email ||
+      !parsed.mobile
+    ) {
+      return null;
+    }
+    const lastActive = parsed.lastActiveAt ?? parsed.startedAt ?? 0;
+    if (Date.now() - lastActive > ADMIN_IDLE_TIMEOUT_MS) {
+      clearSession();
+      return null;
+    }
+    return parsed as AdminSession;
+  } catch {
+    return null;
+  }
+}
+
+function persistSession(session: AdminSession) {
+  if (typeof window === "undefined") return;
+  try {
+    const serialized = JSON.stringify(session);
+    // Keep session strictly in sessionStorage unless caller explicitly persists token;
+    // "rememberMe" only stores username so OTP is enforced on EVERY login (D01).
+    window.sessionStorage.setItem(ADMIN_SESSION_KEY, serialized);
+    window.localStorage.removeItem(ADMIN_SESSION_KEY);
+    if (session.rememberMe) {
+      window.localStorage.setItem(ADMIN_REMEMBER_USER_KEY, session.username);
+    } else {
+      window.localStorage.removeItem(ADMIN_REMEMBER_USER_KEY);
+    }
+  } catch {
+    // Ignore storage errors.
+  }
+  emitAdminAuthChange();
+}
+
+function clearSession() {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.removeItem(ADMIN_SESSION_KEY);
+    window.sessionStorage.removeItem(ADMIN_SESSION_KEY);
+    window.sessionStorage.removeItem(ADMIN_PENDING_OTP_KEY);
+  } catch {
+    // Ignore.
+  }
+  emitAdminAuthChange();
+}
+
+function accountToUser(account: DemoAdminAccount, startedAt: number): AdminUser {
+  return {
+    id: account.id,
+    username: account.username,
+    displayName: account.displayName,
+    role: account.role,
+    email: account.email,
+    mobile: account.mobile,
+    lastLoginAt: new Date(startedAt).toISOString(),
+  };
+}
+
+function generateAdminOtp(): string {
+  if (IS_SMS_MOCK_MODE) return MOCK_OTP_CODE;
+  const bytes = new Uint32Array(1);
+  crypto.getRandomValues(bytes);
+  return String(bytes[0] % 10 ** ADMIN_OTP_LENGTH).padStart(ADMIN_OTP_LENGTH, "0");
+}
+
+const wait = (ms: number) => new Promise((resolve) => window.setTimeout(resolve, ms));
+
+/**
+ * Step 1: verifies username + password and issues a pending OTP challenge via `smsProvider`.
+ * Does NOT create an authenticated session.
+ */
+export async function beginAdminLogin(input: {
+  username: string;
+  password: string;
+  rememberMe: boolean;
+}): Promise<PendingAdminOtp> {
+  const username = input.username.trim().toLowerCase();
+  const password = input.password;
+
+  if (!username || !password) {
+    throw new AdminAuthError(
+      "empty-credentials",
+      "نام کاربری و رمز عبور را وارد کنید.",
+    );
+  }
+
+  await wait(350);
+
+  const match = DEMO_ADMIN_ACCOUNTS.find(
+    (account) => account.username === username && account.password === password,
+  );
+  if (!match) {
+    throw new AdminAuthError(
+      "invalid-credentials",
+      "نام کاربری یا رمز عبور نادرست است.",
+    );
+  }
+
+  const prev = readPendingChallenge();
+  const now = Date.now();
+  if (prev && prev.username === match.username && prev.lockedUntil && prev.lockedUntil > now) {
+    const remaining = Math.ceil((prev.lockedUntil - now) / 1000);
+    throw new AdminAuthError(
+      "otp-locked",
+      "به دلیل تلاش‌های ناموفق بیش از حد، ورود به صورت موقت ۱۵ دقیقه قفل شده است.",
+      { retryAfterSeconds: remaining },
+    );
+  }
+
+  const code = generateAdminOtp();
+  const challenge: PendingAdminOtp = {
+    accountId: match.id,
+    username: match.username,
+    displayName: match.displayName,
+    role: match.role,
+    email: match.email,
+    mobile: match.mobile,
+    rememberMe: input.rememberMe,
+    code,
+    sentAt: now,
+    expiresAt: now + ADMIN_OTP_TTL_SECONDS * 1000,
+    attemptsLeft: ADMIN_OTP_MAX_ATTEMPTS,
+    lockedUntil: null,
+  };
+
+  writePendingChallenge(challenge);
+  await smsProvider.send({
+    to: match.mobile,
+    template: "admin_otp",
+    variables: { code },
+  });
+
+  return challenge;
+}
+
+/**
+ * Step 2: validates the 6-digit OTP code. Creates the authenticated session only on success.
+ */
+export async function verifyAdminLoginOtp(rawCode: string): Promise<AdminUser> {
+  const challenge = readPendingChallenge();
+  if (!challenge) {
+    throw new AdminAuthError(
+      "otp-missing",
+      "درخواست ورود فعالی یافت نشد؛ دوباره نام کاربری و رمز عبور را وارد کنید.",
+    );
+  }
+
+  const now = Date.now();
+  if (challenge.lockedUntil && challenge.lockedUntil > now) {
+    const remaining = Math.ceil((challenge.lockedUntil - now) / 1000);
+    throw new AdminAuthError(
+      "otp-locked",
+      "ورود موقتاً به دلیل تلاش‌های ناموفق قفل شده است.",
+      { retryAfterSeconds: remaining },
+    );
+  }
+
+  if (now > challenge.expiresAt) {
+    throw new AdminAuthError(
+      "otp-expired",
+      "کد تأیید منقضی شده است. لطفاً درخواست ارسال مجدد بدهید.",
+    );
+  }
+
+  await wait(250);
+
+  const normalized = toEnglishDigits(rawCode).replace(/\D/g, "");
+  if (normalized.length !== ADMIN_OTP_LENGTH || normalized !== challenge.code) {
+    const nextLeft = Math.max(0, challenge.attemptsLeft - 1);
+    if (nextLeft === 0) {
+      const lockedUntil = Date.now() + ADMIN_OTP_LOCKOUT_SECONDS * 1000;
+      writePendingChallenge({
+        ...challenge,
+        attemptsLeft: 0,
+        lockedUntil,
+      });
+      throw new AdminAuthError(
+        "otp-locked",
+        "تعداد تلاش‌های اشتباه به سقف مجاز رسید. ورود به مدت ۱۵ دقیقه قفل شد.",
+        { retryAfterSeconds: ADMIN_OTP_LOCKOUT_SECONDS, attemptsLeft: 0 },
+      );
+    }
+
+    writePendingChallenge({ ...challenge, attemptsLeft: nextLeft });
+    throw new AdminAuthError(
+      "otp-invalid",
+      "کد تأیید واردشده اشتباه است.",
+      { attemptsLeft: nextLeft },
+    );
+  }
+
+  const startedAt = Date.now();
+  const session: AdminSession = {
+    userId: challenge.accountId,
+    role: challenge.role,
+    username: challenge.username,
+    displayName: challenge.displayName,
+    email: challenge.email,
+    mobile: challenge.mobile,
+    rememberMe: challenge.rememberMe,
+    startedAt,
+    lastActiveAt: startedAt,
+  };
+  writePendingChallenge(null);
+  persistSession(session);
+
+  return {
+    id: session.userId,
+    username: session.username,
+    displayName: session.displayName,
+    role: session.role,
+    email: session.email,
+    mobile: session.mobile,
+    lastLoginAt: new Date(startedAt).toISOString(),
+  };
+}
+
+export async function resendAdminLoginOtp(): Promise<PendingAdminOtp> {
+  const prev = readPendingChallenge();
+  if (!prev) {
+    throw new AdminAuthError(
+      "otp-missing",
+      "درخواست ورود فعالی یافت نشد؛ دوباره وارد شوید.",
+    );
+  }
+  const now = Date.now();
+  if (prev.lockedUntil && prev.lockedUntil > now) {
+    throw new AdminAuthError(
+      "otp-locked",
+      "حساب موقتاً قفل است؛ لطفاً بعداً تلاش کنید.",
+      { retryAfterSeconds: Math.ceil((prev.lockedUntil - now) / 1000) },
+    );
+  }
+
+  const code = generateAdminOtp();
+  const updated: PendingAdminOtp = {
+    ...prev,
+    code,
+    sentAt: now,
+    expiresAt: now + ADMIN_OTP_TTL_SECONDS * 1000,
+    attemptsLeft: ADMIN_OTP_MAX_ATTEMPTS,
+  };
+  writePendingChallenge(updated);
+  await smsProvider.send({
+    to: prev.mobile,
+    template: "admin_otp",
+    variables: { code },
+  });
+  return updated;
+}
+
+export function cancelAdminPendingOtp() {
+  writePendingChallenge(null);
+}
+
+/** Ends the current admin session and clears any pending OTP challenge. */
+export function logoutAdmin() {
+  clearSession();
+}
+
+/** Dev-only helper to switch between demo roles in development while mock mode is active. */
+export function switchAdminRoleDev(role: AdminRole): AdminUser | null {
+  if (process.env.NODE_ENV !== "development" || !IS_SMS_MOCK_MODE) return null;
+
+  const account = DEMO_ADMIN_ACCOUNTS.find((item) => item.role === role);
+  if (!account) return null;
+
+  const existing = readStoredSession();
+  const startedAt = Date.now();
+  const session: AdminSession = {
+    userId: account.id,
+    role: account.role,
+    username: account.username,
+    displayName: account.displayName,
+    email: account.email,
+    mobile: account.mobile,
+    rememberMe: existing?.rememberMe ?? true,
+    startedAt,
+    lastActiveAt: startedAt,
+  };
+  persistSession(session);
+  return accountToUser(account, startedAt);
+}
+
+export function sanitizeAdminNextPath(next: string | null | undefined): string | null {
+  if (!next) return null;
+  if (!next.startsWith("/admin") && !next.startsWith("/in-store")) return null;
+  if (next.startsWith("//")) return null;
+  if (next === "/admin/login" || next.startsWith("/admin/login?")) return null;
+  return next;
+}
+
+function subscribeAdminAuth(listener: () => void) {
+  if (typeof window === "undefined") return () => {};
+  const handleStorage = (event: StorageEvent) => {
+    if (event.key === ADMIN_SESSION_KEY || event.key === null) listener();
+  };
+  window.addEventListener(ADMIN_AUTH_EVENT, listener);
+  window.addEventListener("storage", handleStorage);
+  return () => {
+    window.removeEventListener(ADMIN_AUTH_EVENT, listener);
+    window.removeEventListener("storage", handleStorage);
+  };
+}
+
+function getAdminAuthSnapshot(): string {
+  const session = readStoredSession();
+  return session ? JSON.stringify(session) : "";
+}
+
+function getServerAdminAuthSnapshot(): string {
+  return "undefined";
+}
+
+export interface AdminAuthState {
+  user: AdminUser | null;
+  ready: boolean;
+}
+
+export function useAdminAuth(): AdminAuthState {
+  const raw = useSyncExternalStore(
+    subscribeAdminAuth,
+    getAdminAuthSnapshot,
+    getServerAdminAuthSnapshot,
+  );
+
+  if (raw === "undefined") return { user: null, ready: false };
+  if (raw === "") return { user: null, ready: true };
+
+  try {
+    const session = JSON.parse(raw) as AdminSession;
+    return {
+      ready: true,
+      user: {
+        id: session.userId,
+        username: session.username,
+        displayName: session.displayName,
+        role: session.role,
+        email: session.email,
+        mobile: session.mobile,
+        lastLoginAt: new Date(session.startedAt).toISOString(),
+      },
+    };
+  } catch {
+    return { user: null, ready: true };
+  }
+}

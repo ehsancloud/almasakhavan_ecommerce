@@ -1,0 +1,142 @@
+import { APP_CONFIG } from "@/config/app";
+import { ENV } from "@/config/env";
+import {
+  ApiError,
+  mapHttpStatusToCode,
+  type BusinessErrorCode,
+} from "@/api/errors";
+import { reportClientError } from "@/api/monitoring";
+import type { FieldErrorsMap, ListQueryParams } from "@/domain/types";
+
+export interface ApiClientHooks {
+  onUnauthorized?: () => void;
+  onForbidden?: () => void;
+}
+
+const hooks: ApiClientHooks = {};
+
+/** Registers auth/router interceptors (`401` → login, `403` → forbidden page). */
+export function registerApiClientHooks(next: ApiClientHooks): void {
+  hooks.onUnauthorized = next.onUnauthorized;
+  hooks.onForbidden = next.onForbidden;
+}
+
+export interface ApiRequestOptions<TBody = unknown> {
+  method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+  body?: TBody;
+  headers?: Record<string, string>;
+  query?: ListQueryParams;
+  /** Required on order creation & payment start endpoints to prevent duplicate side-effects. */
+  idempotencyKey?: string;
+  timeoutMs?: number;
+  signal?: AbortSignal;
+}
+
+function buildUrl(path: string, query?: ListQueryParams): string {
+  if (!ENV.apiBaseUrl) {
+    throw new ApiError({
+      status: 0,
+      code: "NETWORK_ERROR",
+      message: "آدرس سرور (`NEXT_PUBLIC_API_BASE_URL`) تنظیم نشده است.",
+    });
+  }
+  const cleanPath = path.startsWith("/") ? path : `/${path}`;
+  const url = new URL(`${ENV.apiBaseUrl}${cleanPath}`);
+  if (query) {
+    for (const [key, value] of Object.entries(query)) {
+      if (value !== undefined && value !== null && value !== "") {
+        url.searchParams.set(key, String(value));
+      }
+    }
+  }
+  return url.toString();
+}
+
+/**
+ * Single typed HTTP gateway for `NEXT_PUBLIC_API_MODE=live`.
+ * Uses `credentials: "include"` so the backend can adopt `HttpOnly` cookies transparently.
+ */
+export async function apiRequest<TResponse, TBody = unknown>(
+  path: string,
+  options: ApiRequestOptions<TBody> = {},
+): Promise<TResponse> {
+  const url = buildUrl(path, options.query);
+  const controller = new AbortController();
+  const timeoutId = setTimeout(
+    () => controller.abort(),
+    options.timeoutMs ?? APP_CONFIG.api.defaultTimeoutMs,
+  );
+
+  // Merge caller AbortSignal (e.g., route change cancellation) with timeout signal.
+  const onExternalAbort = () => controller.abort();
+  if (options.signal) {
+    if (options.signal.aborted) controller.abort();
+    else options.signal.addEventListener("abort", onExternalAbort, { once: true });
+  }
+
+  const headers: Record<string, string> = {
+    Accept: "application/json",
+    ...options.headers,
+  };
+  if (options.body !== undefined && !(options.body instanceof FormData)) {
+    headers["Content-Type"] = "application/json";
+  }
+  if (options.idempotencyKey) {
+    headers["Idempotency-Key"] = options.idempotencyKey;
+  }
+
+  try {
+    const response = await fetch(url, {
+      method: options.method ?? "GET",
+      credentials: "include",
+      headers,
+      body:
+        options.body === undefined
+          ? undefined
+          : options.body instanceof FormData
+            ? options.body
+            : JSON.stringify(options.body),
+      signal: controller.signal,
+    });
+
+    const contentType = response.headers.get("content-type") ?? "";
+    const payload = contentType.includes("application/json")
+      ? ((await response.json()) as Record<string, unknown>)
+      : null;
+
+    if (!response.ok) {
+      const code =
+        typeof payload?.code === "string"
+          ? (payload.code as BusinessErrorCode)
+          : mapHttpStatusToCode(response.status);
+      const apiErr = new ApiError({
+        status: response.status,
+        code,
+        message: typeof payload?.message === "string" ? payload.message : undefined,
+        field_errors: (payload?.field_errors as FieldErrorsMap | undefined) ?? {},
+        request_id:
+          typeof payload?.request_id === "string"
+            ? payload.request_id
+            : response.headers.get("x-request-id") ?? undefined,
+      });
+
+      if (response.status === 401) hooks.onUnauthorized?.();
+      if (response.status === 403) hooks.onForbidden?.();
+      if (response.status >= 500) reportClientError(apiErr, { path, method: options.method });
+      throw apiErr;
+    }
+
+    return payload as TResponse;
+  } catch (err) {
+    if (err instanceof ApiError) throw err;
+    if (err instanceof Error && err.name === "AbortError") {
+      throw new ApiError({ status: 0, code: "TIMEOUT" });
+    }
+    const netErr = new ApiError({ status: 0, code: "NETWORK_ERROR" });
+    reportClientError(netErr, { path, method: options.method });
+    throw netErr;
+  } finally {
+    clearTimeout(timeoutId);
+    options.signal?.removeEventListener("abort", onExternalAbort);
+  }
+}

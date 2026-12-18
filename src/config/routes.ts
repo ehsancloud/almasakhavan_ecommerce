@@ -1,0 +1,73 @@
+/**
+ * Central application route map (`src/config/routes.ts`).
+ * Avoids scattering hardcoded URL paths across components and guards.
+ */
+export const ROUTES = {
+  storefront: {
+    home: "/",
+    products: "/products",
+    productDetail: (slug: string) => `/products/${encodeURIComponent(slug)}`,
+    blog: "/blog",
+    blogPost: (slug: string) => `/blog/${encodeURIComponent(slug)}`,
+    about: "/about",
+    contact: "/contact",
+    wholesale: "/wholesale",
+    cart: "/cart",
+    checkout: "/checkout",
+    checkoutSuccess: "/checkout/success",
+    checkoutFailed: "/checkout/failed",
+    paymentCallback: "/payment/callback",
+    paymentMockGateway: "/payment/mock-gateway",
+    track: "/track",
+    privacy: "/privacy",
+    terms: "/terms",
+    login: "/login",
+    register: "/register",
+    account: "/account",
+    accountOrders: "/account/orders",
+    accountOrderDetail: (code: string) =>
+      `/account/orders/${encodeURIComponent(code)}`,
+    accountProfile: "/account/profile",
+    accountSupport: "/account/support",
+    accountSupportNew: "/account/support/new",
+    accountSupportDetail: (code: string) =>
+      `/account/support/${encodeURIComponent(code)}`,
+  },
+  admin: {
+    login: "/admin/login",
+    dashboard: "/admin",
+    products: "/admin/products",
+    productNew: "/admin/products/new",
+    productEdit: (id: string) => `/admin/products/${encodeURIComponent(id)}/edit`,
+    reviews: "/admin/reviews",
+    categories: "/admin/categories",
+    orders: "/admin/orders",
+    orderDetail: (code: string) => `/admin/orders/${encodeURIComponent(code)}`,
+    customers: "/admin/customers",
+    customerDetail: (id: string) => `/admin/customers/${encodeURIComponent(id)}`,
+    blog: "/admin/blog",
+    discounts: "/admin/discounts",
+    reports: "/admin/reports",
+    support: "/admin/support",
+    settings: "/admin/settings",
+    settingsSms: "/admin/settings/sms",
+    settingsPaymentShipping: "/admin/settings/payment-shipping",
+  },
+  inStore: {
+    dashboard: "/in-store",
+    sales: "/in-store/sales",
+    saleNew: "/in-store/sales/new",
+    purchases: "/in-store/purchases",
+    inventory: "/in-store/inventory",
+    checks: "/in-store/checks",
+    payments: "/in-store/payments",
+    customers: "/in-store/customers",
+    customerDetail: (id: string) =>
+      `/in-store/customers/${encodeURIComponent(id)}`,
+    wholesale: "/in-store/wholesale",
+    wholesaleDetail: (id: string) =>
+      `/in-store/wholesale/${encodeURIComponent(id)}`,
+    reports: "/in-store/reports",
+    settings: "/in-store/settings",
+  },
+} as const;
