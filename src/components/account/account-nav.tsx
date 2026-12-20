@@ -108,16 +108,6 @@ export function AccountNav({
       {adminPanelHref && (
         <Link
           href={adminPanelHref}
-          className="flex min-h-11 items-center gap-2 rounded-2xl bg-surface-light px-3 py-2.5 text-xs font-bold text-brand-dark transition-colors hover:bg-brand-light"
-        >
-          <GridIcon className="h-4 w-4" />
-          پنل مدیریت
-        </Link>
-      )}
-
-      {adminPanelHref && (
-        <Link
-          href={adminPanelHref}
           onClick={onNavigate}
           className="flex min-h-11 items-center gap-2 rounded-2xl bg-surface-light px-3 py-2.5 text-xs font-bold text-brand-dark transition-colors hover:bg-brand-light"
         >

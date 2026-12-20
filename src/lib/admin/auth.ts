@@ -17,6 +17,7 @@ import {
   setSessionPresenceCookie,
 } from "@/lib/session-cookies";
 import { apiRequest } from "@/api/client";
+import { clearCustomerLocalSession } from "@/lib/session-clear";
 import { ApiError } from "@/api/errors";
 
 /**
@@ -564,8 +565,15 @@ export function cancelAdminPendingOtp() {
 
 /** Ends the current admin session and clears any pending OTP challenge. */
 export function logoutAdmin() {
+  // Unified logout: leaving the admin/POS panel also ends the storefront
+  // customer session (shared backend cookies + separate local records).
+  clearCustomerLocalSession();
   clearSession();
   if (IS_LIVE_API) {
+    void apiRequest("/api/v1/auth/customer/logout", {
+      method: "POST",
+      body: {},
+    }).catch(() => {});
     void apiRequest("/api/v1/auth/admin/logout", {
       method: "POST",
       body: {},

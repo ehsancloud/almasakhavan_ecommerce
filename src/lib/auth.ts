@@ -15,6 +15,7 @@ import {
   setSessionPresenceCookie,
 } from "@/lib/session-cookies";
 import { apiRequest } from "@/api/client";
+import { clearAdminLocalSession } from "@/lib/session-clear";
 import { ApiError } from "@/api/errors";
 
 /**
@@ -580,10 +581,17 @@ function startSession(userId: string) {
 }
 
 export function logout() {
+  // Unified logout: leaving the storefront account also ends any admin
+  // panel session (shared backend cookies + separate local records).
+  clearAdminLocalSession();
   removeKey(SESSION_KEY);
   clearSessionPresenceCookie(CUSTOMER_SESSION_COOKIE);
   if (IS_LIVE_API) {
     cacheLiveProfile(null);
+    void apiRequest("/api/v1/auth/admin/logout", {
+      method: "POST",
+      body: {},
+    }).catch(() => {});
     void apiRequest("/api/v1/auth/customer/logout", {
       method: "POST",
       body: {},

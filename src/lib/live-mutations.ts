@@ -10,6 +10,7 @@
  * `withLiveSyncSuppressed` so a refresh never echoes back as a mutation.
  */
 import { apiRequest } from "@/api/client";
+import { isTestRecord } from "@/lib/customers/customer-counts";
 import { IS_LIVE_API } from "@/config/env";
 import type { BlogPost } from "@/data/blog";
 import { mapBackendPublicBlogPost } from "@/lib/blog-live";
@@ -2432,7 +2433,19 @@ export async function fetchLiveInventoryMovements(): Promise<
   const res = await apiRequest<unknown>("/api/v1/admin/inventory/movements", {
     query: { limit: 100 },
   });
-  return asArray(res).map((raw) => {
+  return asArray(res)
+    // Kardex must never surface test-data movements (DEEPTEST note/ref/
+    // product/SKU); backend filters too, this guards stale responses.
+    .filter(
+      (raw) =>
+        !isTestRecord(
+          str(raw.note),
+          str(raw.referenceCode, str(raw.refCode)),
+          str(raw.productName, str((raw.product as Json)?.name)),
+          str(raw.sku, str((raw.variant as Json)?.sku)),
+        ),
+    )
+    .map((raw) => {
     const variant = (raw.variant as Json) ?? {};
     const product = (raw.product as Json) ?? (variant.product as Json) ?? {};
     const typeRaw = str(raw.type, str(raw.movementType, str(raw.reasonType)));
@@ -2461,5 +2474,5 @@ export async function fetchLiveInventoryMovements(): Promise<
         str((raw.actor as Json)?.fullName, "سیستم"),
       ),
     };
-  });
+    });
 }
