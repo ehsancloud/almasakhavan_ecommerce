@@ -1397,10 +1397,20 @@ export function mapBackendPartySupplier(raw: Json): Supplier {
 export async function fetchLiveParties(
   type: "CUSTOMER" | "SUPPLIER",
 ): Promise<Json[]> {
-  const res = await apiRequest<unknown>(`${POS}/parties`, {
-    query: { limit: 100, type },
-  });
-  return asArray(res);
+  // Backend filters party type exactly, so BOTH parties (customer and
+  // supplier) were missing from both lists and their counts.
+  const [typed, both] = await Promise.all([
+    apiRequest<unknown>(`${POS}/parties`, { query: { limit: 100, type } }),
+    apiRequest<unknown>(`${POS}/parties`, {
+      query: { limit: 100, type: "BOTH" },
+    }).catch(() => []),
+  ]);
+  const byId = new Map<string, Json>();
+  for (const row of [...asArray(typed), ...asArray(both)]) {
+    const id = str(row.id);
+    if (id) byId.set(id, row);
+  }
+  return Array.from(byId.values());
 }
 
 function customerPartyPayload(c: InStoreCustomer): Json {
@@ -2308,6 +2318,79 @@ export async function liveSaveSmsTemplate(
     `/api/v1/admin/sms-templates/${encodeURIComponent(backendKey)}`,
     { method: "PATCH", body: { body, enabled } },
   );
+}
+
+/* ------------------------------------------------------------------ */
+/* SMS server log (live)                                               */
+/* Backend: GET /api/v1/admin/sms-logs -> { items, meta } where items  */
+/* are SmsLog rows { id, mobile, templateKey, provider, status,       */
+/* text, providerRef, error, createdAt }; text is stored with OTP     */
+/* codes already masked server-side.                                   */
+/* ------------------------------------------------------------------ */
+
+export interface LiveSmsLogEntry {
+  id: string;
+  mobile: string;
+  templateKey: string | null;
+  provider: string;
+  status: string;
+  text: string;
+  error: string | null;
+  createdAt: string;
+}
+
+/** Defensive OTP masking for display (server text is already masked). */
+export function maskSmsText(text: string): string {
+  return text
+    .replace(/(کد[^0-9۰-۹]{0,24})[0-9۰-۹]{4,8}/g, "$1••••••")
+    .replace(/\b\d{6}\b/g, "••••••");
+}
+
+export async function fetchLiveSmsLogs(
+  limit = 50,
+): Promise<{ entries: LiveSmsLogEntry[]; total: number }> {
+  const res = await apiRequest<unknown>("/api/v1/admin/sms-logs", {
+    query: { limit },
+  });
+  // Envelope variants: { data: items, meta } or { data: { items, meta } }.
+  const container =
+    res && typeof res === "object" && !Array.isArray(res)
+      ? ((res as Json).data as Json | undefined)
+      : undefined;
+  const rows =
+    container && !Array.isArray(container) ? asArray(container) : asArray(res);
+  const meta =
+    res && typeof res === "object"
+      ? (((res as Json).meta as Json | undefined) ??
+        (container && !Array.isArray(container)
+          ? (container.meta as Json | undefined)
+          : undefined))
+      : undefined;
+  return {
+    entries: rows.map((raw) => ({
+      id: str(raw.id),
+      mobile: str(raw.mobile),
+      templateKey: str(raw.templateKey) || null,
+      provider: str(raw.provider),
+      status: str(raw.status),
+      text: maskSmsText(str(raw.text)),
+      error: str(raw.error) || null,
+      createdAt: str(raw.createdAt, new Date().toISOString()),
+    })),
+    total: meta ? num(meta.total, rows.length) : rows.length,
+  };
+}
+
+/** Live test send goes through the server so it lands in the SMS log. */
+export async function liveSendSmsTest(
+  to: string,
+  body: string,
+): Promise<boolean> {
+  const res = await apiRequest<Json>("/api/v1/admin/sms/test", {
+    method: "POST",
+    body: { to, body },
+  });
+  return res.ok !== false;
 }
 
 /* Inventory kardex (live movements; sample movements stay mock-only) */

@@ -207,6 +207,7 @@ export function TrackPageContent() {
                     </p>
                   </form>
 
+                  {!siteContact.phoneIsPlaceholder && (
                   <div className="flex items-center justify-center gap-2 rounded-2xl bg-surface-light px-3 py-2.5 text-[11px] text-brand-dark">
                     <HeadsetIcon className="h-4 w-4 shrink-0 text-brand-primary" />
                     نیاز به راهنمایی دارید؟
@@ -218,6 +219,7 @@ export function TrackPageContent() {
                       {siteContact.phoneDisplay}
                     </a>
                   </div>
+                  )}
                 </>
               )}
             </div>

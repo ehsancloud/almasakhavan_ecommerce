@@ -100,7 +100,10 @@ export function AdminStatCard({
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <p className="truncate text-xs font-bold text-text-muted">{title}</p>
-          <p className="mt-2 flex flex-wrap items-baseline gap-1.5 text-2xl font-bold leading-none tabular-nums text-brand-dark sm:text-[26px]">
+          {/* proportional-nums, not tabular: Modam's tnum centres the small
+              Persian-zero glyph (۰) in a wide advance, so KPI zeros looked
+              like a tiny dot. Same fix in InStoreStatCard + POS total. */}
+          <p className="mt-2 flex flex-wrap items-baseline gap-1.5 text-2xl font-bold leading-none proportional-nums text-brand-dark sm:text-[26px]">
             <span>{formattedValue}</span>
             {unit && (
               <span className="text-[11px] font-normal text-text-muted">{unit}</span>

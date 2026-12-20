@@ -26,14 +26,16 @@ import {
   formatToman,
 } from "@/lib/admin/format";
 import {
+  buildLiveProductSalesReport,
   exportSalesReportCsv,
   PRODUCT_SALES_REPORT,
   REPORTS_BASELINE,
 } from "@/lib/admin/reports-data";
+import { useUnifiedCustomers } from "@/lib/customers/unified-store";
+import { computeCustomerCounts } from "@/lib/customers/customer-counts";
 import type { SalesReportRow } from "@/lib/admin/stage4-types";
 import { useAdminOrders } from "@/lib/admin/orders-store";
 import { useAdminProducts } from "@/lib/admin/products-store";
-import { useAdminCustomers } from "@/lib/admin/customers-store";
 import { IS_LIVE_API } from "@/config/env";
 import {
   fetchAdminDashboardSummary,
@@ -54,60 +56,16 @@ export function AdminReportsView() {
   const [selected, setSelected] = useState<SalesReportRow | null>(null);
   const { orders } = useAdminOrders();
   const { products } = useAdminProducts();
-  const { customers } = useAdminCustomers();
+  const { customers: unifiedCustomers } = useUnifiedCustomers();
 
-  // Live mode: product revenue/units derive from real order line items
-  // (excluding canceled/refunded), not the seeded salesCount aggregate.
-  const liveRows = useMemo<SalesReportRow[]>(() => {
-    const unitsByProduct = new Map<string, { units: number; revenue: number }>();
-    for (const order of orders) {
-      if (
-        order.backendStatus === "CANCELED" ||
-        order.backendStatus === "CANCELLED" ||
-        order.backendStatus === "REFUNDED"
-      ) {
-        continue;
-      }
-      for (const item of order.items) {
-        const key = item.productId || item.title;
-        const agg = unitsByProduct.get(key) ?? { units: 0, revenue: 0 };
-        agg.units += item.quantity;
-        agg.revenue += item.quantity * item.unitPrice;
-        unitsByProduct.set(key, agg);
-      }
-    }
-    const totalRevenue = Array.from(unitsByProduct.values()).reduce(
-      (sum, agg) => sum + agg.revenue,
-      0,
-    );
-    return products
-      .map((product) => {
-        const agg =
-          unitsByProduct.get(product.id) ??
-          unitsByProduct.get(product.name) ?? { units: 0, revenue: 0 };
-        return {
-          id: `rpt-${product.id}`,
-          productId: product.id,
-          productName: product.name,
-          categoryLabel: product.categoryLabel,
-          image: product.image,
-          unitPrice: product.price,
-          unitsSold: agg.units,
-          revenue: agg.revenue,
-          sharePercent:
-            totalRevenue > 0 ? Math.round((agg.revenue / totalRevenue) * 100) : 0,
-          status:
-            product.stock <= 0
-              ? ("out_of_stock" as const)
-              : product.stock <= 5
-                ? ("low_stock" as const)
-                : ("active" as const),
-        };
-      })
-      .sort((a, b) => b.revenue - a.revenue);
-  }, [products, orders]);
-
-  const rows = IS_LIVE_API ? liveRows : PRODUCT_SALES_REPORT;
+  // Live mode: paid-only order items, last 30 days, ALL products
+  // (incl. deleted ones with paid items); shares sum to 100 of the
+  // paid item-revenue total. See buildLiveProductSalesReport.
+  const liveReport = useMemo(
+    () => buildLiveProductSalesReport(orders, products),
+    [products, orders],
+  );
+  const rows = IS_LIVE_API ? liveReport.rows : PRODUCT_SALES_REPORT;
   // Same source as the dashboard KPIs so reports and dashboard agree.
   const [liveSummary, setLiveSummary] =
     useState<AdminDashboardSummary | null>(null);
@@ -123,28 +81,22 @@ export function AdminReportsView() {
       cancelled = true;
     };
   }, []);
-  const paidOrders = orders.filter(
-    (order) =>
-      order.backendStatus !== "CANCELED" &&
-      order.backendStatus !== "CANCELLED" &&
-      order.backendStatus !== "REFUNDED",
-  );
-  const liveTotalSales =
-    liveSummary?.sales30d ??
-    paidOrders.reduce((sum, order) => sum + order.total, 0);
-  const liveOrderCount = liveSummary?.orders30d ?? paidOrders.length;
-  const liveNewCustomers =
-    liveSummary?.newCustomers30d ??
-    customers.filter(
-      (c) =>
-        new Date(c.joinedAt).getTime() >=
-        new Date().getTime() - 30 * 24 * 60 * 60 * 1000,
-    ).length;
+  // KPI totals are paid order totals (incl. shipping/discount) for the
+  // same 30-day window; backend summary and the local fallback now use
+  // the identical paid-only definition.
+  const liveTotalSales = liveSummary?.sales30d ?? liveReport.orderTotal;
+  const liveOrderCount = liveSummary?.orders30d ?? liveReport.paidOrderCount;
+  // Same unified source + definitions as dashboard and customers lists
+  // (backend newCustomers30d includes deleted/test rows — not displayed).
+  const liveNewCustomers = computeCustomerCounts(
+    unifiedCustomers,
+    "online",
+  ).new30d;
 
   const stats = useMemo<AdminStatCardProps[]>(
     () => [
       {
-        title: IS_LIVE_API ? "فروش (۳۰ روز)" : "فروش کل",
+        title: IS_LIVE_API ? "فروش پرداخت‌شده (۳۰ روز)" : "فروش کل",
         value: IS_LIVE_API ? liveTotalSales : REPORTS_BASELINE.totalSales,
         unit: "تومان",
         growthPercent: 22,
@@ -153,7 +105,7 @@ export function AdminReportsView() {
         icon: <TrendingUpIcon className="h-5 w-5" />,
       },
       {
-        title: IS_LIVE_API ? "سفارشات (۳۰ روز)" : "تعداد سفارش",
+        title: IS_LIVE_API ? "سفارش پرداخت‌شده (۳۰ روز)" : "تعداد سفارش",
         value: IS_LIVE_API ? liveOrderCount : REPORTS_BASELINE.totalOrders,
         growthPercent: 11,
         progress: 76,
@@ -175,7 +127,7 @@ export function AdminReportsView() {
         icon: <CreditCardIcon className="h-5 w-5" />,
       },
       {
-        title: "مشتری جدید",
+        title: IS_LIVE_API ? "مشتری جدید آنلاین (۳۰ روز)" : "مشتری جدید",
         value: IS_LIVE_API ? liveNewCustomers : REPORTS_BASELINE.newCustomers,
         growthPercent: 18,
         progress: 64,
@@ -283,7 +235,11 @@ export function AdminReportsView() {
         }
         stats={stats}
         listTitle="گزارش فروش محصولات"
-        listSubtitle="مقایسه تعداد فروش، درآمد و سهم درصدی هر محصول از کل فروش"
+        listSubtitle={
+          IS_LIVE_API
+            ? `اقلام سفارش‌های پرداخت‌شده ۳۰ روز اخیر (بدون لغو/بازپرداخت)؛ جمع اقلام ${formatToman(liveReport.itemRevenueTotal)} و سهم‌ها از همین جمع است (جمع سهم‌ها ۱۰۰٪). فروش کل سفارش‌ها با ارسال و تخفیف: ${formatToman(liveTotalSales)}.`
+            : "مقایسه تعداد فروش، درآمد و سهم درصدی هر محصول از کل فروش"
+        }
         items={rows}
         columns={columns}
         getRowKey={(item) => item.id}
@@ -301,7 +257,7 @@ export function AdminReportsView() {
             جزئیات
           </Button>
         )}
-        pageSize={5}
+        pageSize={10}
         emptyTitle="گزارشی یافت نشد"
         emptyDescription="عبارت جستجو یا فیلتر وضعیت را تغییر دهید."
       />
@@ -318,13 +274,15 @@ export function AdminReportsView() {
               <Button variant="outline" size="sm" onClick={() => setSelected(null)}>
                 بستن
               </Button>
-              <Button
-                href={`/admin/products/${selected.productId}/edit`}
-                size="sm"
-                endIcon={<ArrowLeftIcon className="h-3.5 w-3.5" />}
-              >
-                ویرایش محصول
-              </Button>
+              {selected.categoryLabel !== "خارج از کاتالوگ فعلی" && (
+                <Button
+                  href={`/admin/products/${selected.productId}/edit`}
+                  size="sm"
+                  endIcon={<ArrowLeftIcon className="h-3.5 w-3.5" />}
+                >
+                  ویرایش محصول
+                </Button>
+              )}
             </>
           )
         }

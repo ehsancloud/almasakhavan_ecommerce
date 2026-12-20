@@ -146,7 +146,7 @@ const SIZE_CONFIG: Record<
     expandedWidth: "w-[68px] sm:w-[78px]",
     stepBtnSize: "h-[22px] w-[22px] sm:h-6 sm:w-6",
     iconSize: "h-3.5 w-3.5 sm:h-4 sm:w-4",
-    priceMinHeight: "min-h-[40px] sm:min-h-[44px]",
+    priceMinHeight: "min-h-[52px] sm:min-h-[56px]",
     badgeMinHeight: "min-h-[20px]",
   },
   md: {
@@ -163,7 +163,7 @@ const SIZE_CONFIG: Record<
     expandedWidth: "w-[84px] sm:w-[88px]",
     stepBtnSize: "h-[26px] w-[26px]",
     iconSize: "h-[18px] w-[18px]",
-    priceMinHeight: "min-h-[48px]",
+    priceMinHeight: "min-h-[60px]",
     badgeMinHeight: "min-h-[22px]",
   },
   lg: {
@@ -180,7 +180,7 @@ const SIZE_CONFIG: Record<
     expandedWidth: "w-[94px]",
     stepBtnSize: "h-7 w-7",
     iconSize: "h-[19px] w-[19px]",
-    priceMinHeight: "min-h-[52px]",
+    priceMinHeight: "min-h-[64px]",
     badgeMinHeight: "min-h-[22px]",
   },
 };

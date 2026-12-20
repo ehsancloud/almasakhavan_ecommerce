@@ -606,44 +606,94 @@ export function useInStoreSettings() {
   );
 }
 
+/**
+ * Live mode sample-overlay guard: these stores initialise from seed data
+ * and render localStorage before the backend sync replaces it, so sample
+ * invoices/customers flashed (and were totalled) as if real. In live
+ * mode seed records (exact seed ids/codes) and DEEPTEST records are
+ * never exposed; the backend sync then replaces the whole list.
+ * Mock mode is untouched.
+ */
+function stripSeedInLive<T>(
+  setting: { value: T[]; save: (next: T[]) => void; readFresh: () => T[] },
+  seed: readonly T[],
+  keyOf: (item: T) => string,
+  nameOf?: (item: T) => string,
+) {
+  if (!IS_LIVE_API || !Array.isArray(setting.value)) return setting;
+  const seedKeys = new Set(seed.map(keyOf));
+  return {
+    ...setting,
+    value: setting.value.filter(
+      (item) =>
+        !seedKeys.has(keyOf(item)) &&
+        !(nameOf && /deeptest|deep[-_\s]?test/i.test(nameOf(item))),
+    ),
+  };
+}
+
 export function useInStoreCustomers() {
-  return usePersistedSetting(
-    IN_STORE_STORAGE_KEYS.customers,
+  return stripSeedInLive(
+    usePersistedSetting(
+      IN_STORE_STORAGE_KEYS.customers,
+      INITIAL_IN_STORE_CUSTOMERS,
+    ),
     INITIAL_IN_STORE_CUSTOMERS,
+    (c) => c.id,
+    (c) => c.fullName,
   );
 }
 
 export function useInStoreSuppliers() {
-  return usePersistedSetting(
-    IN_STORE_STORAGE_KEYS.suppliers,
+  return stripSeedInLive(
+    usePersistedSetting(IN_STORE_STORAGE_KEYS.suppliers, INITIAL_SUPPLIERS),
     INITIAL_SUPPLIERS,
+    (s) => s.id,
+    (s) => s.name,
   );
 }
 
 export function useInStoreInvoices() {
-  return usePersistedSetting(
-    IN_STORE_STORAGE_KEYS.invoices,
+  return stripSeedInLive(
+    usePersistedSetting(
+      IN_STORE_STORAGE_KEYS.invoices,
+      INITIAL_IN_STORE_INVOICES,
+    ),
     INITIAL_IN_STORE_INVOICES,
+    (i) => i.code,
+    (i) => i.customerName,
   );
 }
 
 export function useInStorePurchases() {
-  return usePersistedSetting(
-    IN_STORE_STORAGE_KEYS.purchases,
+  return stripSeedInLive(
+    usePersistedSetting(
+      IN_STORE_STORAGE_KEYS.purchases,
+      INITIAL_WHOLESALE_PURCHASES,
+    ),
     INITIAL_WHOLESALE_PURCHASES,
+    (p) => p.code,
+    (p) => p.supplierName,
   );
 }
 
 export function useInStoreChecks() {
-  return usePersistedSetting(
-    IN_STORE_STORAGE_KEYS.checks,
+  return stripSeedInLive(
+    usePersistedSetting(IN_STORE_STORAGE_KEYS.checks, INITIAL_IN_STORE_CHECKS),
     INITIAL_IN_STORE_CHECKS,
+    (c) => c.id,
+    (c) => c.ownerName ?? "",
   );
 }
 
 export function useInStorePayments() {
-  return usePersistedSetting(
-    IN_STORE_STORAGE_KEYS.payments,
+  return stripSeedInLive(
+    usePersistedSetting(
+      IN_STORE_STORAGE_KEYS.payments,
+      INITIAL_IN_STORE_PAYMENTS,
+    ),
     INITIAL_IN_STORE_PAYMENTS,
+    (p) => p.code,
+    (p) => p.partyName,
   );
 }

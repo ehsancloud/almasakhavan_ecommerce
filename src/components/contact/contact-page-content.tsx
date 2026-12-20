@@ -99,9 +99,13 @@ function ContactPageInner({ initialSubject }: { initialSubject: string }) {
         {/* 3 Contact Info Cards */}
         <section
           aria-label="راه‌های ارتباطی"
-          className="grid grid-cols-1 gap-4 md:grid-cols-3"
+          className={cn(
+            "grid grid-cols-1 gap-4",
+            siteContact.phoneIsPlaceholder ? "md:grid-cols-2" : "md:grid-cols-3",
+          )}
         >
-          {/* Phone */}
+          {/* Phone — hidden entirely while settings hold a placeholder */}
+          {!siteContact.phoneIsPlaceholder && (
           <a
             href={siteContact.phoneHref}
             className="flex items-center gap-3.5 rounded-[22px] border border-border-subtle bg-white p-4 sm:p-5 shadow-card transition-shadow hover:shadow-card-hover"
@@ -124,6 +128,7 @@ function ContactPageInner({ initialSubject }: { initialSubject: string }) {
               </p>
             </div>
           </a>
+          )}
 
           {/* Email */}
           <a
@@ -169,7 +174,12 @@ function ContactPageInner({ initialSubject }: { initialSubject: string }) {
         <section className="grid grid-cols-1 items-stretch gap-5 lg:grid-cols-12 lg:gap-6">
           {/* Map (Right on desktop, below form on mobile) */}
           <div className="order-2 lg:order-1 lg:col-span-6">
-            <ContactMap />
+            <ContactMap
+              lat={siteContact.mapLat}
+              lng={siteContact.mapLng}
+              cityLabel={siteContact.cityLabel}
+              address={siteContact.address}
+            />
           </div>
 
           {/* Contact Form (Left on desktop, top on mobile) */}
@@ -337,14 +347,16 @@ function ContactPageInner({ initialSubject }: { initialSubject: string }) {
               <p className="mt-1 text-xs sm:text-sm text-text-muted">
                 با ما تماس بگیرید، ما آماده پاسخگویی به شما هستیم.
               </p>
-              <a
-                href={siteContact.phoneHref}
-                dir="ltr"
-                className="mt-3.5 inline-flex h-10 items-center justify-center gap-2 rounded-full bg-brand-primary px-6 text-sm font-bold text-white transition-colors hover:bg-brand-dark tabular-nums"
-              >
-                <PhoneIcon className="h-4 w-4" />
-                <span>{siteContact.phoneDisplay}</span>
-              </a>
+              {!siteContact.phoneIsPlaceholder && (
+                <a
+                  href={siteContact.phoneHref}
+                  dir="ltr"
+                  className="mt-3.5 inline-flex h-10 items-center justify-center gap-2 rounded-full bg-brand-primary px-6 text-sm font-bold text-white transition-colors hover:bg-brand-dark tabular-nums"
+                >
+                  <PhoneIcon className="h-4 w-4" />
+                  <span>{siteContact.phoneDisplay}</span>
+                </a>
+              )}
             </div>
           </div>
 

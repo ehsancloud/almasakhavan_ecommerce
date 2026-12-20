@@ -3,6 +3,8 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { IS_LIVE_API } from "@/config/env";
 import { SITE_CONTACT } from "@/data/site";
+import { HOME_BEST_SELLERS_COUNT } from "@/data/home";
+import { toPersianDigits } from "@/lib/format";
 import {
   fetchLiveAdmins,
   fetchLiveBanners,
@@ -184,7 +186,7 @@ export const DEFAULT_HOME_SETTINGS: HomeSettings = {
     {
       id: "best-sellers",
       label: "محصولات پرفروش",
-      description: "نمایش ۴ محصول پرفروش فروشگاه در ردیف نخست",
+      description: `نمایش ${toPersianDigits(HOME_BEST_SELLERS_COUNT)} محصول پرفروش فروشگاه در ردیف نخست`,
       visible: true,
     },
     {

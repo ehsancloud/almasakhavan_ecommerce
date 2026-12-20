@@ -89,13 +89,15 @@ export function Footer({
             <p className="mt-3 text-xs leading-relaxed text-white/75">
               {siteContact.address}
             </p>
-            <a
-              href={siteContact.phoneHref}
-              dir="ltr"
-              className="mt-1 text-xs font-bold tabular-nums text-white/90 transition-colors hover:text-brand-light"
-            >
-              {siteContact.phoneDisplay}
-            </a>
+            {!siteContact.phoneIsPlaceholder && (
+              <a
+                href={siteContact.phoneHref}
+                dir="ltr"
+                className="mt-1 text-xs font-bold tabular-nums text-white/90 transition-colors hover:text-brand-light"
+              >
+                {siteContact.phoneDisplay}
+              </a>
+            )}
           </div>
 
           {/* Link Groups */}

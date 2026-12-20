@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import type {
   AdminProduct,
   AdminProductInput,
@@ -599,11 +599,16 @@ function getSnapshot(): string {
 
 let lastLiveProductsSync = 0;
 let liveProductsSyncInFlight = false;
+let liveProductsSyncDone = false;
 
 /** Live mode: refresh the shared product store from the backend catalog. */
-function syncLiveProducts() {
-  if (!IS_LIVE_API || liveProductsSyncInFlight) return;
-  if (Date.now() - lastLiveProductsSync < 30_000) return;
+function syncLiveProducts(onDone?: () => void) {
+  if (!IS_LIVE_API) return;
+  if (liveProductsSyncInFlight) return;
+  if (Date.now() - lastLiveProductsSync < 30_000) {
+    if (liveProductsSyncDone) onDone?.();
+    return;
+  }
   liveProductsSyncInFlight = true;
   fetchLiveAdminProductsFull()
     .then((products) => {
@@ -611,25 +616,36 @@ function syncLiveProducts() {
       writeAdminProducts(products);
     })
     .catch(() => {
-      // Backend unreachable: keep the last cached/mock snapshot.
+      // Backend unreachable: keep the last live snapshot, never sample.
     })
     .finally(() => {
       liveProductsSyncInFlight = false;
+      liveProductsSyncDone = true;
+      onDone?.();
     });
 }
 
 export function useAdminProducts(): { products: AdminProduct[]; ready: boolean } {
-  useEffect(syncLiveProducts, []);
+  const [liveReady, setLiveReady] = useState(
+    !IS_LIVE_API || liveProductsSyncDone,
+  );
+  useEffect(() => {
+    syncLiveProducts(() => setLiveReady(true));
+  }, []);
   const raw = useSyncExternalStore(subscribe, getSnapshot, () => SERVER_SNAPSHOT);
+  // Live mode: no sample/stale products before the first backend sync.
+  if (IS_LIVE_API && !liveReady) return { products: [], ready: false };
   try {
     const parsed = JSON.parse(raw) as AdminProduct[];
     return {
       products: Array.isArray(parsed)
         ? parsed.map(normalizeProduct)
-        : INITIAL_ADMIN_PRODUCTS,
+        : IS_LIVE_API
+          ? []
+          : INITIAL_ADMIN_PRODUCTS,
       ready: true,
     };
   } catch {
-    return { products: INITIAL_ADMIN_PRODUCTS, ready: true };
+    return { products: IS_LIVE_API ? [] : INITIAL_ADMIN_PRODUCTS, ready: true };
   }
 }

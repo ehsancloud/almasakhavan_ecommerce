@@ -60,6 +60,31 @@ export interface AuthUser {
   fullName: string;
   email: string;
   createdAt: string;
+  /**
+   * Live backend identity kind/role (`/me` + OTP verify `user`): an admin
+   * who signs in through the storefront OTP (e.g. مدیر کل / SUPER_ADMIN)
+   * carries type="ADMIN" here even without a separate admin session.
+   * Absent in mock mode and in pre-fix cached profiles (refreshed by
+   * revalidateLiveSession).
+   */
+  type?: string | null;
+  role?: string | null;
+}
+
+/** Admin-panel href for a storefront session, or null for plain customers. */
+export function adminPanelHrefForUser(
+  user: Pick<AuthUser, "type" | "role"> | null | undefined,
+): string | null {
+  if (!user) return null;
+  const role = user.role ?? null;
+  const isAdmin =
+    user.type === "ADMIN" ||
+    role === "SUPER_ADMIN" ||
+    role === "AUTHOR" ||
+    role === "SUPPORT" ||
+    role === "POS_MANAGER";
+  if (!isAdmin) return null;
+  return role === "POS_MANAGER" ? "/in-store" : "/admin";
 }
 
 interface PendingOtp {
@@ -160,6 +185,8 @@ interface LiveAuthResponse {
     email: string | null;
     fullName: string;
     createdAt: string;
+    type?: string | null;
+    role?: string | null;
   };
 }
 
@@ -178,13 +205,20 @@ function readLiveProfile(): AuthUser | null {
   return readJson<AuthUser | null>(LIVE_PROFILE_KEY, null);
 }
 
-function toAuthUser(raw: LiveAuthResponse["user"]): AuthUser {
+function toAuthUser(
+  raw: LiveAuthResponse["user"],
+  // PATCH /me responses omit type/role/createdAt; preserve the cached
+  // identity fields so a profile edit cannot drop the admin-panel link.
+  prev?: AuthUser | null,
+): AuthUser {
   return {
     id: raw.id,
     mobile: raw.mobile,
     fullName: raw.fullName,
     email: raw.email ?? "",
-    createdAt: raw.createdAt,
+    createdAt: raw.createdAt ?? prev?.createdAt ?? new Date().toISOString(),
+    type: raw.type ?? prev?.type ?? null,
+    role: raw.role ?? prev?.role ?? null,
   };
 }
 
@@ -225,15 +259,7 @@ export function revalidateLiveSession(): Promise<void> {
           ? (res as LiveAuthResponse).user
           : (res as LiveAuthResponse["user"]);
       if (raw?.id) {
-        cacheLiveProfile(
-          toAuthUser({
-            ...raw,
-            createdAt:
-              raw.createdAt ??
-              readLiveProfile()?.createdAt ??
-              new Date().toISOString(),
-          }),
-        );
+        cacheLiveProfile(toAuthUser(raw, readLiveProfile()));
       }
     } catch (err) {
       if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
@@ -504,10 +530,7 @@ export async function registerAccount(mobile: string, fullName: string): Promise
         method: "PATCH",
         body: { fullName: fullName.trim().replace(/\s+/g, " ") },
       });
-      const user = toAuthUser({
-        ...res,
-        createdAt: readLiveProfile()?.createdAt ?? new Date().toISOString(),
-      });
+      const user = toAuthUser(res, readLiveProfile());
       cacheLiveProfile(user);
       return user;
     } catch (err) {
@@ -590,10 +613,7 @@ export async function updateProfile(
           ...(patch.email.trim() ? { email: patch.email.trim() } : {}),
         },
       });
-      const user = toAuthUser({
-        ...res,
-        createdAt: readLiveProfile()?.createdAt ?? new Date().toISOString(),
-      });
+      const user = toAuthUser(res, readLiveProfile());
       cacheLiveProfile(user);
       return user;
     } catch (err) {

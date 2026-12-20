@@ -27,6 +27,11 @@ export interface HomeProductItem {
   inStock?: boolean;
 }
 
+/** Single source for the home best-sellers row size: the section slices to
+ * this and the admin home-settings description derives its label from it.
+ * (Desktop grid is 4 columns; live mode previously leaked a 5th card.) */
+export const HOME_BEST_SELLERS_COUNT = 4;
+
 export const BEST_SELLER_PRODUCTS: HomeProductItem[] = [
   {
     id: "sadri",

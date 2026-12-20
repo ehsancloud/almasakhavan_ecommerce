@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { IS_LIVE_API } from "@/config/env";
 import {
   fetchLiveAdminCategories,
@@ -15,6 +15,7 @@ import type {
   AdminCategory,
   AdminCategoryInput,
 } from "@/lib/admin/catalog-types";
+import { isTestRecord } from "@/lib/customers/customer-counts";
 
 /**
  * CATEGORIES MOCK ADAPTER — single seam to replace with `/api/admin/categories`.
@@ -311,26 +312,55 @@ function getSnapshot(): string {
 }
 
 let lastLiveCategoriesSync = 0;
-function syncLiveCategories() {
-  if (!IS_LIVE_API || Date.now() - lastLiveCategoriesSync < 30_000) return;
+let liveCategoriesSyncDone = false;
+function syncLiveCategories(onDone?: () => void) {
+  if (!IS_LIVE_API) return;
+  if (Date.now() - lastLiveCategoriesSync < 30_000) {
+    if (liveCategoriesSyncDone) onDone?.();
+    return;
+  }
   lastLiveCategoriesSync = Date.now();
   fetchLiveAdminCategories()
-    .then((categories) => writeCategories(categories))
+    .then((categories) =>
+      // Soft-deleted test categories must not survive in localStorage.
+      writeCategories(
+        categories.filter((c) => !isTestRecord(c.name, c.slug)),
+      ),
+    )
     .catch(() => {
       lastLiveCategoriesSync = 0;
+    })
+    .finally(() => {
+      liveCategoriesSyncDone = true;
+      onDone?.();
     });
 }
 
 export function useAdminCategories(): { categories: AdminCategory[]; ready: boolean } {
-  useEffect(syncLiveCategories, []);
+  const [liveReady, setLiveReady] = useState(
+    !IS_LIVE_API || liveCategoriesSyncDone,
+  );
+  useEffect(() => {
+    syncLiveCategories(() => setLiveReady(true));
+  }, []);
   const raw = useSyncExternalStore(subscribe, getSnapshot, () => SERVER_SNAPSHOT);
+  // Live mode: no sample/stale categories (incl. DEEPTEST) before sync.
+  if (IS_LIVE_API && !liveReady) return { categories: [], ready: false };
   try {
     const parsed = JSON.parse(raw) as AdminCategory[];
+    const categories = Array.isArray(parsed)
+      ? parsed
+      : INITIAL_ADMIN_CATEGORIES;
     return {
-      categories: Array.isArray(parsed) ? parsed : INITIAL_ADMIN_CATEGORIES,
+      categories: IS_LIVE_API
+        ? categories.filter((c) => !isTestRecord(c.name, c.slug))
+        : categories,
       ready: true,
     };
   } catch {
-    return { categories: INITIAL_ADMIN_CATEGORIES, ready: true };
+    return {
+      categories: IS_LIVE_API ? [] : INITIAL_ADMIN_CATEGORIES,
+      ready: true,
+    };
   }
 }

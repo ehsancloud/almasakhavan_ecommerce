@@ -15,7 +15,11 @@ import { SearchBox } from "@/components/search/search-box";
 import { PRODUCT_CATEGORIES } from "@/data/home";
 import { cn } from "@/lib/cn";
 import { toPersianDigits } from "@/lib/format";
-import { revalidateLiveSession, useAuth } from "@/lib/auth";
+import {
+  adminPanelHrefForUser,
+  revalidateLiveSession,
+  useAuth,
+} from "@/lib/auth";
 import { useAdminAuth } from "@/lib/admin/auth";
 
 export interface NavItem {
@@ -66,11 +70,13 @@ export function Header({
 }: HeaderProps) {
   const { user } = useAuth();
   const { user: adminUser } = useAdminAuth();
+  // Separate admin session OR an admin identity on the storefront (customer
+  // OTP) session — the latter previously never saw the پنل مدیریت link.
   const adminPanelHref = adminUser
     ? adminUser.role === "pos_manager"
       ? "/in-store"
       : "/admin"
-    : null;
+    : adminPanelHrefForUser(user);
   const pathname = usePathname();
   // Signed-in customers get the account link on every page (cart, checkout,
   // blog, …), not only where a caller remembered to pass accountHref.

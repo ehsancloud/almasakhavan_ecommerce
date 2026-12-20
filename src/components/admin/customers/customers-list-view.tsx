@@ -20,6 +20,11 @@ import { StatusBadge } from "@/components/admin/ui/status-badge";
 import { Button } from "@/components/ui/button";
 import { useUnifiedCustomers, type UnifiedCustomer } from "@/lib/customers/unified-store";
 import {
+  computeCustomerCounts,
+  dedupeCountableCustomers,
+} from "@/lib/customers/customer-counts";
+import { IS_LIVE_API } from "@/config/env";
+import {
   formatAdminNumber,
   formatToman,
   toPersianDigits,
@@ -36,35 +41,44 @@ const CUSTOMER_STATUS_OPTIONS = [
  * `super_admin` has create/edit/view; `support` has read-only view; `writer` gets 403.
  */
 export function AdminCustomersListView() {
-  const { customers: unified } = useUnifiedCustomers();
+  const { customers: unifiedRaw } = useUnifiedCustomers();
+  // Live: one deduped, test-free list drives rows AND every count, so
+  // کل/فعال/جدید/یکتا always reconcile with each other and with POS.
+  const unified = useMemo(
+    () => (IS_LIVE_API ? dedupeCountableCustomers(unifiedRaw) : unifiedRaw),
+    [unifiedRaw],
+  );
   const customers = useMemo(
     () => unified.filter((c) => c.channels.includes("online")),
     [unified],
   );
+  const counts = useMemo(
+    () => computeCustomerCounts(unified, "online"),
+    [unified],
+  );
 
   const stats = useMemo<AdminStatCardProps[]>(() => {
-    const active = customers.filter((c) => c.status === "active").length;
-    const bothChannels = customers.filter((c) => c.channels.length > 1).length;
     return [
       {
-        title: "کل مشتریان (آنلاین)",
-        value: customers.length,
+        title: "کل مشتریان آنلاین",
+        value: counts.total,
         growthPercent: 14,
         progress: 82,
         tone: "primary",
         icon: <UsersIcon className="h-5 w-5" />,
       },
       {
-        title: "مشتریان فعال",
-        value: active,
+        title: "مشتریان فعال آنلاین",
+        value: counts.active,
         growthPercent: 9,
-        progress: Math.round((active / Math.max(customers.length, 1)) * 100),
+        progress: Math.round((counts.active / Math.max(counts.total, 1)) * 100),
         tone: "dark",
         icon: <CheckIcon className="h-5 w-5" />,
       },
       {
-        title: "مشترک با حضوری",
-        value: bothChannels,
+        // Mock seed dates are historical, so mock keeps the shared card.
+        title: IS_LIVE_API ? "جدید آنلاین (۳۰ روز)" : "مشترک با حضوری",
+        value: IS_LIVE_API ? counts.new30d : counts.sharedWithOtherChannel,
         growthPercent: 18,
         progress: 64,
         tone: "info",
@@ -72,14 +86,14 @@ export function AdminCustomersListView() {
       },
       {
         title: "کل پرونده‌های یکتا",
-        value: unified.length,
+        value: counts.uniqueTotal,
         growthPercent: 5,
         progress: 72,
         tone: "warning",
         icon: <RefreshIcon className="h-5 w-5" />,
       },
     ];
-  }, [customers, unified.length]);
+  }, [counts]);
 
   const columns = useMemo<AdminTableColumn<UnifiedCustomer>[]>(
     () => [
@@ -145,7 +159,7 @@ export function AdminCustomersListView() {
   return (
     <AdminListPage<UnifiedCustomer>
       title="مشتریان"
-      subtitle="نمای آنلاین از پرونده‌ی یکتای مشتریان (کلید یکتا: شماره موبایل)"
+      subtitle={`نمای آنلاین از پرونده‌ی یکتای مشتریان (کلید: موبایل)؛ جدید امروز ${formatAdminNumber(counts.newToday)} نفر، مشترک با حضوری ${formatAdminNumber(counts.sharedWithOtherChannel)} پرونده؛ رکوردهای آزمایشی/حذف‌شده در آمار نیستند و مسدودها در «کل» هستند نه «فعال»`}
       breadcrumbItems={[{ label: "داشبورد", href: "/admin" }, { label: "مشتریان" }]}
       primaryAction={
         <Can permission="customers.create">

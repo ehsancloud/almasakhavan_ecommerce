@@ -8,7 +8,7 @@ export const SITE_CONTACT = {
   phoneHours: "همه روزه از ساعت ۹ صبح تا ۹ شب",
   email: "info@almasakhavan.ir",
   emailNote: "پاسخگویی در کوتاه‌ترین زمان",
-  address: "اراک، خیابان آزادی، پلاک ۱۳۲",
+  address: "اراک، خیابان امام خمینی، فروشگاه الماس اخوان",
   addressNote: "بازدید حضوری با هماهنگی قبلی",
   cityLabel: "اراک",
   mapLat: 34.0954,

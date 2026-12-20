@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { IS_LIVE_API } from "@/config/env";
 import {
   fetchLiveAdminCustomers,
@@ -17,6 +17,10 @@ import type {
 } from "@/lib/admin/crm-types";
 import { toCanonicalMobile } from "@/lib/mobile";
 import { fetchLiveAdminOrders } from "@/lib/live-api";
+import {
+  computeCustomerCounts,
+  isTestRecord,
+} from "@/lib/customers/customer-counts";
 
 /**
  * CUSTOMERS MOCK ADAPTER — single seam to replace with `/api/admin/customers`.
@@ -269,13 +273,24 @@ export function getCustomerStats(items: readonly AdminCustomer[]) {
     countByStatus(items, "active") - countByStatus(INITIAL_ADMIN_CUSTOMERS, "active");
 
   if (IS_LIVE_API) {
-    const since = Date.now() - 30 * 24 * 60 * 60 * 1000;
+    // Same definitions as every other panel (dedupe by mobile, test
+    // records excluded, blocked in total but never in active).
+    const counts = computeCustomerCounts(
+      items.map((c) => ({
+        id: c.id,
+        fullName: c.fullName,
+        mobile: c.mobile,
+        email: c.email,
+        status: c.status,
+        channels: ["online" as const],
+        createdAt: c.joinedAt,
+      })),
+      "online",
+    );
     return {
-      total: items.length,
-      active: countByStatus(items, "active"),
-      newCustomers: items.filter(
-        (c) => new Date(c.joinedAt).getTime() >= since,
-      ).length,
+      total: counts.total,
+      active: counts.active,
+      newCustomers: counts.new30d,
       repeatRatePercent:
         items.length === 0
           ? 0
@@ -319,8 +334,13 @@ function getSnapshot(): string {
 }
 
 let lastLiveCustomersSync = 0;
-function syncLiveCustomers() {
-  if (!IS_LIVE_API || Date.now() - lastLiveCustomersSync < 30_000) return;
+let liveCustomersSyncDone = false;
+function syncLiveCustomers(onDone?: () => void) {
+  if (!IS_LIVE_API) return;
+  if (Date.now() - lastLiveCustomersSync < 30_000) {
+    if (liveCustomersSyncDone) onDone?.();
+    return;
+  }
   lastLiveCustomersSync = Date.now();
   Promise.allSettled([fetchLiveAdminCustomers(), fetchLiveAdminOrders()])
     .then(([customersResult, ordersResult]) => {
@@ -328,7 +348,9 @@ function syncLiveCustomers() {
         lastLiveCustomersSync = 0;
         return;
       }
-      const customers = [...customersResult.value];
+      const customers = customersResult.value.filter(
+        (c) => !isTestRecord(c.fullName, c.email),
+      );
       // Real order customers who never registered (or are missing from
       // /admin/customers) still belong in the list, keyed by mobile.
       if (ordersResult.status === "fulfilled") {
@@ -338,7 +360,7 @@ function syncLiveCustomers() {
         for (const order of ordersResult.value) {
           const mobile =
             toCanonicalMobile(order.customerMobile) ?? order.customerMobile;
-          if (!mobile) continue;
+          if (!mobile || isTestRecord(order.customerName)) continue;
           const existing = byMobile.get(mobile);
           const orderSpent =
             order.backendStatus === "CANCELED" ||
@@ -404,19 +426,37 @@ function syncLiveCustomers() {
     })
     .catch(() => {
       lastLiveCustomersSync = 0;
+    })
+    .finally(() => {
+      liveCustomersSyncDone = true;
+      onDone?.();
     });
 }
 
 export function useAdminCustomers(): { customers: AdminCustomer[]; ready: boolean } {
-  useEffect(syncLiveCustomers, []);
+  const [liveReady, setLiveReady] = useState(
+    !IS_LIVE_API || liveCustomersSyncDone,
+  );
+  useEffect(() => {
+    syncLiveCustomers(() => setLiveReady(true));
+  }, []);
   const raw = useSyncExternalStore(subscribe, getSnapshot, () => SERVER_SNAPSHOT);
+  // Live mode: never flash seed/sample (or stale test) customers before
+  // the first backend sync lands.
+  if (IS_LIVE_API && !liveReady) return { customers: [], ready: false };
   try {
     const parsed = JSON.parse(raw) as AdminCustomer[];
+    const customers = Array.isArray(parsed) ? parsed : INITIAL_ADMIN_CUSTOMERS;
     return {
-      customers: Array.isArray(parsed) ? parsed : INITIAL_ADMIN_CUSTOMERS,
+      customers: IS_LIVE_API
+        ? customers.filter((c) => !isTestRecord(c.fullName, c.email))
+        : customers,
       ready: true,
     };
   } catch {
-    return { customers: INITIAL_ADMIN_CUSTOMERS, ready: true };
+    return {
+      customers: IS_LIVE_API ? [] : INITIAL_ADMIN_CUSTOMERS,
+      ready: true,
+    };
   }
 }

@@ -13,7 +13,7 @@ import {
   PAYMENT_GATEWAYS,
   parseFailureReason,
 } from "@/data/checkout";
-import { SITE_CONTACT } from "@/data/site";
+import { useSiteContact } from "@/lib/site-contact";
 import { formatPrice, toPersianDigits } from "@/lib/format";
 import { getShippingMethod, saveLastOrder, useLastOrder, type OrderSnapshot } from "@/lib/order";
 import { markOrderPaid } from "@/lib/account-orders";
@@ -210,6 +210,7 @@ export function PaymentSuccessContent() {
 
 /** /checkout/failed?order=<code>&reason=<PaymentFailureReason> — the cart is kept intact. */
 export function PaymentFailedContent() {
+  const siteContact = useSiteContact();
   const params = useSearchParams();
   const code = params.get("order") ?? params.get("code");
   const refId = params.get("ref");
@@ -256,9 +257,11 @@ export function PaymentFailedContent() {
 
         <div className="flex flex-wrap items-center justify-center gap-x-5 gap-y-2 text-xs text-text-muted">
           <span className="flex items-center gap-1.5"><HeadsetIcon className="h-4 w-4 text-brand-primary" />نیاز به کمک دارید؟</span>
-          <a href={SITE_CONTACT.phoneHref} className="flex items-center gap-1.5 font-bold text-brand-dark hover:text-brand-primary">
-            <PhoneIcon className="h-4 w-4" />{SITE_CONTACT.phoneDisplay}
-          </a>
+          {!siteContact.phoneIsPlaceholder && (
+            <a href={siteContact.phoneHref} className="flex items-center gap-1.5 font-bold text-brand-dark hover:text-brand-primary">
+              <PhoneIcon className="h-4 w-4" />{siteContact.phoneDisplay}
+            </a>
+          )}
         </div>
       </ResultCard>
     </ResultShell>

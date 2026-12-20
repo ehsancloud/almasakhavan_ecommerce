@@ -52,6 +52,8 @@ import {
 import { cn } from "@/lib/cn";
 import { IS_LIVE_API } from "@/config/env";
 import { fetchPosDashboard } from "@/lib/live-api";
+import { useUnifiedCustomers } from "@/lib/customers/unified-store";
+import { computeCustomerCounts } from "@/lib/customers/customer-counts";
 
 type ChartPeriod = "monthly" | "quarterly";
 
@@ -122,7 +124,13 @@ function DualSalesPaymentsChart({
     ...data.flatMap((d) => [d.sales, d.payments]),
     1,
   );
-  const stepUnit = maxRaw > 60_000_000 ? 20_000_000 : 10_000_000;
+  // Nice axis ceiling by magnitude: a fixed 10M step flattened real
+  // live values (e.g. 320k) against a 0..10M axis.
+  const magnitude = 10 ** Math.floor(Math.log10(maxRaw));
+  const stepUnit =
+    [1, 2, 2.5, 5, 10]
+      .map((m) => m * magnitude)
+      .find((step) => maxRaw / step <= 4) ?? 10 * magnitude;
   const maxVal = Math.ceil(maxRaw / stepUnit) * stepUnit || maxRaw;
 
   const points = data.map((item, idx) => {
@@ -369,6 +377,12 @@ export function InStoreDashboardView() {
   const { value: payments } = useInStorePayments();
   const { value: customers } = useInStoreCustomers();
   const { requests: wholesaleRequests } = useWholesaleRequests();
+  const { customers: unifiedCustomers } = useUnifiedCustomers();
+  // Same customer definition as /in-store/customers and admin panels.
+  const posCustomerCounts = computeCustomerCounts(
+    unifiedCustomers,
+    "in_store",
+  );
   const newWholesaleCount = countNewWholesaleRequests(wholesaleRequests);
 
   const [period, setPeriod] = useState<ChartPeriod>("monthly");
@@ -496,22 +510,26 @@ export function InStoreDashboardView() {
   // Combined recent sales (in-store + wholesale) sorted newest first
   const recentActivity = useMemo(() => {
     const combined = [
-      ...invoices.map((inv) => ({
+      ...invoices
+        .filter((inv) => !IS_LIVE_API || inv.status !== "cancelled")
+        .map((inv) => ({
         key: `sale-${inv.code}`,
         code: inv.code,
         typeLabel: "حضوری" as const,
         total: inv.total,
         date: inv.date,
-        href: `/in-store/sales/${inv.code}/edit`,
-      })),
-      ...purchases.map((pur) => ({
+          href: `/in-store/sales/${inv.code}/edit`,
+        })),
+      ...purchases
+        .filter((pur) => !IS_LIVE_API || pur.status !== "cancelled")
+        .map((pur) => ({
         key: `pur-${pur.code}`,
         code: pur.code,
         typeLabel: "عمده" as const,
         total: pur.total,
         date: pur.date,
-        href: `/in-store/purchases/${pur.code}/edit`,
-      })),
+          href: `/in-store/purchases/${pur.code}/edit`,
+        })),
     ];
     return combined
       .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
@@ -551,10 +569,10 @@ export function InStoreDashboardView() {
           icon={<CreditCardIcon className="h-4.5 w-4.5" />}
         />
         <InStoreStatCard
-          title="مشتریان فعال"
-          value={IS_LIVE_API ? customerStats.activeCount : (liveNum("activeCustomers") ?? customerStats.activeCount)}
+          title="مشتریان فعال حضوری"
+          value={IS_LIVE_API ? posCustomerCounts.active : (liveNum("activeCustomers") ?? customerStats.activeCount)}
           unit="نفر"
-          growthLabel={IS_LIVE_API ? "امروز" : "رشد ۸٪"}
+          growthLabel={IS_LIVE_API ? "کل (بدون آزمایشی)" : "رشد ۸٪"}
           variant="purple"
           icon={<UsersIcon className="h-4.5 w-4.5" />}
         />
@@ -754,10 +772,12 @@ export function InStoreDashboardView() {
               <WalletIcon className="h-5 w-5" />
             </div>
             <h2 className="mt-4 text-sm font-bold text-brand-dark">
-              مجموع فروش‌ها
+              مجموع فروش حضوری (کل)
             </h2>
             <p className="mt-1 text-xs text-text-muted">
-              مجموع فروش ثبت‌شده در سیستم حضوری
+              {IS_LIVE_API
+                ? `همه فاکتورهای غیرلغوشده سرور (${formatAdminNumber(reportStats.invoiceCount)} فاکتور)؛ فاکتور لغوشده در این مجموع نیست`
+                : "مجموع فروش ثبت‌شده در سیستم حضوری"}
             </p>
           </div>
 
@@ -766,6 +786,14 @@ export function InStoreDashboardView() {
               {formatAdminNumber(reportStats.totalSales)}
             </p>
             <p className="mt-2 text-xs font-bold text-brand-primary">تومان</p>
+            {IS_LIVE_API &&
+              reportStats.totalSales === 0 &&
+              invoices.some((i) => i.status === "cancelled") && (
+                <p className="mt-2 text-[11px] leading-5 text-text-muted">
+                  همه فاکتورهای موجود روی سرور لغو شده‌اند؛ به همین دلیل
+                  مجموع فروش صفر است.
+                </p>
+              )}
           </div>
 
           <Link

@@ -60,6 +60,9 @@ import {
   type AdminDashboardSummary,
 } from "@/lib/live-api";
 import { fetchLiveRecentActivities } from "@/lib/live-mutations";
+import { useUnifiedCustomers } from "@/lib/customers/unified-store";
+import { computeCustomerCounts } from "@/lib/customers/customer-counts";
+import { isPaidAdminOrder } from "@/lib/admin/reports-data";
 
 const ACTIVITY_DOT_CLASS: Record<RecentActivityItem["tone"], string> = {
   primary: "bg-brand-primary",
@@ -275,6 +278,7 @@ export function AdminDashboardView() {
   const { posts } = useAdminBlogPosts();
   const { tickets } = useAdminTickets();
   const { orders } = useAdminOrders();
+  const { customers: unifiedCustomers } = useUnifiedCustomers();
   const [liveSummary, setLiveSummary] =
     useState<AdminDashboardSummary | null>(null);
   const [liveActivities, setLiveActivities] = useState<
@@ -333,26 +337,24 @@ export function AdminDashboardView() {
       tehranDay.format(new Date(order.createdAt)) ===
       tehranDay.format(new Date()),
   ).length;
+  // Paid-only (same definition as backend summary + reports): unpaid
+  // pending orders must not inflate the sales KPI fallback.
   const ordersSalesTotal = orders
-    .filter(
-      (order) =>
-        order.backendStatus !== "CANCELED" &&
-        order.backendStatus !== "CANCELLED" &&
-        order.backendStatus !== "REFUNDED",
-    )
+    .filter(isPaidAdminOrder)
     .reduce((sum, order) => sum + order.total, 0);
+  // Customer counts: same unified source/definitions as the customers
+  // lists. Backend newCustomers30d counts deleted/blocked/test rows
+  // too (dashboard ۱۱ vs list ۹), so it is not displayed.
+  const onlineCustomerCounts = computeCustomerCounts(
+    unifiedCustomers,
+    "online",
+  );
   // Live best-sellers derive from real order line items; the seeded
   // salesCount aggregate is mock-only.
   const liveUnitsByProduct = new Map<string, number>();
   if (IS_LIVE_API) {
     for (const order of orders) {
-      if (
-        order.backendStatus === "CANCELED" ||
-        order.backendStatus === "CANCELLED" ||
-        order.backendStatus === "REFUNDED"
-      ) {
-        continue;
-      }
+      if (!isPaidAdminOrder(order)) continue;
       for (const item of order.items) {
         const key = item.productId || item.title;
         liveUnitsByProduct.set(
@@ -661,15 +663,21 @@ export function AdminDashboardView() {
         className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 xl:grid-cols-4 xl:gap-4"
       >
         <AdminStatCard
-          title={liveSummary ? "مشتریان جدید (۳۰ روز)" : "تعداد مشتریان"}
-          value={liveSummary?.newCustomers30d ?? (IS_LIVE_API ? 0 : 2480)}
+          title={
+            IS_LIVE_API
+              ? "مشتریان جدید آنلاین (۳۰ روز)"
+              : "تعداد مشتریان"
+          }
+          value={IS_LIVE_API ? onlineCustomerCounts.new30d : 2480}
           growthPercent={14}
           progress={78}
           tone="primary"
           icon={<UsersIcon className="h-5 w-5" />}
         />
         <AdminStatCard
-          title={liveSummary ? "سفارشات (۳۰ روز)" : "تعداد سفارشات"}
+          title={
+            liveSummary ? "سفارش پرداخت‌شده (۳۰ روز)" : "تعداد سفارشات"
+          }
           value={
             liveSummary?.orders30d ?? (IS_LIVE_API ? orderStats.total : 1275)
           }
@@ -679,7 +687,7 @@ export function AdminDashboardView() {
           icon={<ReceiptIcon className="h-5 w-5" />}
         />
         <AdminStatCard
-          title={liveSummary ? "فروش (۳۰ روز)" : "کل فروش"}
+          title={liveSummary ? "فروش پرداخت‌شده (۳۰ روز)" : "کل فروش"}
           value={
             liveSummary?.sales30d ??
             (IS_LIVE_API ? ordersSalesTotal : 68950000)
@@ -752,7 +760,7 @@ export function AdminDashboardView() {
       {/* Top selling products */}
       <AdminCard
         title="محصولات پرفروش"
-        subtitle="پرفروش‌ترین محصولات فروشگاه بر اساس تعداد فروش ثبت‌شده"
+        subtitle="بر اساس تعداد اقلام سفارش‌های پرداخت‌شده (بدون لغو/بازپرداخت)"
         action={
           <Button
             href="/admin/products"

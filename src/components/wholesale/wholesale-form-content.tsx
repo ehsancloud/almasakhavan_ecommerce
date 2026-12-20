@@ -697,6 +697,7 @@ export function WholesaleFormContent() {
                 کیسه از بزرگ‌ترین بسته‌بندی است؛ مقدار کمتر هم قابل بررسی است.
               </li>
             </ul>
+            {!siteContact.phoneIsPlaceholder && (
             <div className="border-t border-border-subtle pt-4 text-xs text-text-muted">
               <p>تماس مستقیم دفتر فروش:</p>
               <a
@@ -707,6 +708,7 @@ export function WholesaleFormContent() {
                 {siteContact.phoneDisplay}
               </a>
             </div>
+            )}
           </aside>
         </div>
       </main>

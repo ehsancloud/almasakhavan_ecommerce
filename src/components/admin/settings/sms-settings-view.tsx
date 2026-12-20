@@ -1,7 +1,7 @@
 "use client";
 
 import { useSearchParams } from "next/navigation";
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertTriangleIcon,
   CheckIcon,
@@ -25,6 +25,11 @@ import { Button } from "@/components/ui/button";
 import { formatAdminNumber, formatJalaliDateTime, toPersianDigits } from "@/lib/admin/format";
 import { toCanonicalMobile } from "@/lib/mobile";
 import { IS_LIVE_API } from "@/config/env";
+import {
+  fetchLiveSmsLogs,
+  liveSendSmsTest,
+  type LiveSmsLogEntry,
+} from "@/lib/live-mutations";
 import {
   countSmsSegments,
   interpolateSmsText,
@@ -51,6 +56,46 @@ export function AdminSmsSettingsView() {
   const { config } = useSmsConfig();
   const { templates } = useSmsTemplates();
   const { logs } = useSmsLog();
+  // Live mode: server SMS log (OTP + notifications), not browser-local.
+  const [serverLogs, setServerLogs] = useState<LiveSmsLogEntry[] | null>(null);
+  const [serverLogTotal, setServerLogTotal] = useState(0);
+  const [serverLogError, setServerLogError] = useState<string | null>(null);
+  const [isLoadingServerLogs, setIsLoadingServerLogs] = useState(false);
+
+  const loadServerLogs = useCallback(async () => {
+    if (!IS_LIVE_API) return;
+    setIsLoadingServerLogs(true);
+    try {
+      const { entries, total } = await fetchLiveSmsLogs(50);
+      setServerLogs(entries);
+      setServerLogTotal(total);
+      setServerLogError(null);
+    } catch {
+      setServerLogError("لاگ پیامک سرور بارگذاری نشد؛ دوباره تلاش کنید.");
+    } finally {
+      setIsLoadingServerLogs(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!IS_LIVE_API) return;
+    let cancelled = false;
+    fetchLiveSmsLogs(50)
+      .then(({ entries, total }) => {
+        if (cancelled) return;
+        setServerLogs(entries);
+        setServerLogTotal(total);
+        setServerLogError(null);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setServerLogError("لاگ پیامک سرور بارگذاری نشد؛ دوباره تلاش کنید.");
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const [configDraft, setConfigDraft] = useState<SmsProviderConfig | null>(null);
   const [testMobile, setTestMobile] = useState("09121234567");
@@ -112,11 +157,21 @@ export function AdminSmsSettingsView() {
     }
     setIsSendingTest(true);
     try {
-      await smsProvider.sendRaw({
-        to: mobile,
-        body: `پیامک آزمایشی از فروشگاه الماس اخوان (سرشماره ${form.senderNumber || "3000123456"})`,
-      });
-      toast.success(`پیامک آزمایشی به ${toPersianDigits(mobile)} ثبت شد (حالت Mock).`);
+      const body = `پیامک آزمایشی از فروشگاه الماس اخوان (سرشماره ${form.senderNumber || "3000123456"})`;
+      if (IS_LIVE_API) {
+        const ok = await liveSendSmsTest(mobile, body);
+        toast.success(
+          ok
+            ? `پیامک آزمایشی از سرور به ${toPersianDigits(mobile)} ارسال و در لاگ سرور ثبت شد.`
+            : "ارسال پیامک آزمایشی روی سرور ناموفق بود؛ لاگ سرور را بررسی کنید.",
+        );
+        await loadServerLogs();
+      } else {
+        await smsProvider.sendRaw({ to: mobile, body });
+        toast.success(`پیامک آزمایشی به ${toPersianDigits(mobile)} ثبت شد (حالت Mock).`);
+      }
+    } catch {
+      toast.error("ارسال پیامک آزمایشی انجام نشد.");
     } finally {
       setIsSendingTest(false);
     }
@@ -305,25 +360,88 @@ export function AdminSmsSettingsView() {
                 <InfoIcon className="mt-0.5 h-4 w-4 shrink-0 text-brand-primary" />
                 <p>
                   {IS_LIVE_API
-                    ? "ارسال واقعی پیامک روی سرور انجام می‌شود؛ لاگ زیر فقط پیامک‌های آزمایشی همین مرورگر است و ارسال‌های سرور (کد تأیید و اطلاع‌رسانی‌ها) اینجا نمایش داده نمی‌شوند."
+                    ? "ارسال واقعی پیامک روی سرور انجام می‌شود و لاگ زیر ارسال‌های سرور (کد تأیید با کد ماسک‌شده و اطلاع‌رسانی‌ها) را نشان می‌دهد."
                     : "در حالت نمایشی همه‌ی پیامک‌ها از طریق رابط SmsProvider در لاگ آزمایشی همین مرورگر ذخیره می‌شوند."}
                 </p>
               </div>
             </AdminFormSection>
 
             <AdminFormSection
-              title="لاگ محلی پیامک‌های آزمایشی"
+              title={IS_LIVE_API ? "لاگ ارسال پیامک سرور" : "لاگ محلی پیامک‌های آزمایشی"}
               subtitle={
                 IS_LIVE_API
-                  ? `${formatAdminNumber(logs.length)} رکورد محلی — ارسال‌های سرور در این لاگ نیستند`
+                  ? `${formatAdminNumber(serverLogTotal)} ارسال ثبت‌شده روی سرور (کد تأیید ماسک‌شده)`
                   : `${formatAdminNumber(logs.length)} رکورد ثبت‌شده`
               }
             >
-              {logs.length === 0 ? (
+              {IS_LIVE_API ? (
+                <>
+                  <div className="mb-3 flex items-center justify-between gap-2">
+                    <span className="text-[11px] text-text-muted">
+                      {isLoadingServerLogs
+                        ? "در حال بارگذاری لاگ سرور…"
+                        : serverLogs
+                          ? `${formatAdminNumber(serverLogs.length)} رکورد اخیر`
+                          : ""}
+                    </span>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="xs"
+                      isLoading={isLoadingServerLogs}
+                      onClick={() => void loadServerLogs()}
+                      startIcon={<RefreshIcon className="h-3.5 w-3.5" />}
+                    >
+                      تازه‌سازی
+                    </Button>
+                  </div>
+                  {serverLogError ? (
+                    <p role="alert" className="text-xs leading-6 text-rose-text">
+                      {serverLogError}
+                    </p>
+                  ) : serverLogs && serverLogs.length === 0 ? (
+                    <p className="text-xs leading-6 text-text-muted">
+                      هنوز ارسالی روی سرور ثبت نشده است.
+                    </p>
+                  ) : (
+                    <ul className="flex flex-col gap-2.5">
+                      {(serverLogs ?? []).slice(0, 10).map((entry) => (
+                        <li
+                          key={entry.id}
+                          className="rounded-2xl border border-border-subtle bg-background/60 p-3 text-[11px]"
+                        >
+                          <div className="flex items-center justify-between gap-2 text-text-muted">
+                            <span dir="ltr" className="font-bold tabular-nums text-brand-dark">
+                              {toPersianDigits(
+                                entry.mobile.length > 4
+                                  ? `${entry.mobile.slice(0, 4)}•••${entry.mobile.slice(-2)}`
+                                  : entry.mobile,
+                              )}
+                            </span>
+                            <span className="tabular-nums">
+                              {formatJalaliDateTime(entry.createdAt)}
+                            </span>
+                          </div>
+                          <p className="mt-1.5 leading-5 text-text-secondary">
+                            {entry.text}
+                          </p>
+                          <p className="mt-1 text-[10px] text-text-muted">
+                            {entry.templateKey ?? "ارسال مستقیم"} · {entry.provider} ·{" "}
+                            {entry.status === "SENT"
+                              ? "ارسال‌شده"
+                              : entry.status === "FAILED"
+                                ? "ناموفق"
+                                : entry.status}
+                            {entry.error ? ` · ${entry.error}` : ""}
+                          </p>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </>
+              ) : logs.length === 0 ? (
                 <p className="text-xs leading-6 text-text-muted">
-                  {IS_LIVE_API
-                    ? "در این مرورگر پیامک آزمایشی ثبت نشده است. خالی بودن این لاگ به معنی ارسال نشدن پیامک‌های واقعی سرور نیست."
-                    : "هنوز پیامکی ثبت نشده است."}
+                  هنوز پیامکی ثبت نشده است.
                 </p>
               ) : (
                 <ul className="flex flex-col gap-2.5">

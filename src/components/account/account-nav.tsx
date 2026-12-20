@@ -15,6 +15,7 @@ import {
 } from "@/components/icons";
 import { useSiteContact } from "@/lib/site-contact";
 import { useAdminAuth } from "@/lib/admin/auth";
+import { adminPanelHrefForUser, useAuth } from "@/lib/auth";
 import { cn } from "@/lib/cn";
 
 interface NavEntry {
@@ -68,11 +69,12 @@ export function AccountNav({
 }: AccountNavProps) {
   const pathname = usePathname();
   const { user: adminUser } = useAdminAuth();
+  const { user } = useAuth();
   const adminPanelHref = adminUser
     ? adminUser.role === "pos_manager"
       ? "/in-store"
       : "/admin"
-    : null;
+    : adminPanelHrefForUser(user);
 
   return (
     <nav aria-label="منوی حساب کاربری" className={cn("flex flex-col gap-1", className)}>
@@ -146,13 +148,15 @@ export function AccountSupportCard() {
       <p className="text-[11px] leading-6 text-text-muted">
         تیم پشتیبانی الماس اخوان همه روزه از ۹ صبح تا ۹ شب پاسخگوی شماست.
       </p>
-      <a
-        href={siteContact.phoneHref}
-        dir="ltr"
-        className="mt-1 inline-flex h-9 items-center justify-center rounded-full bg-brand-primary text-xs font-bold tabular-nums text-white transition-colors hover:bg-brand-dark"
-      >
-        {siteContact.phoneDisplay}
-      </a>
+      {!siteContact.phoneIsPlaceholder && (
+        <a
+          href={siteContact.phoneHref}
+          dir="ltr"
+          className="mt-1 inline-flex h-9 items-center justify-center rounded-full bg-brand-primary text-xs font-bold tabular-nums text-white transition-colors hover:bg-brand-dark"
+        >
+          {siteContact.phoneDisplay}
+        </a>
+      )}
     </div>
   );
 }

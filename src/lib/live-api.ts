@@ -356,6 +356,7 @@ export function mapBackendAdminOrder(raw: Json): AdminOrder {
     // turned account "مشاهده" links into dead #anchors.
     code: str(raw.code, str(raw.number, str(raw.id))).replace(/^#+/, ""),
     backendStatus: str(raw.status) || undefined,
+    paymentStatus: str(raw.paymentStatus) || undefined,
     customerId: str(raw.customerId, str(customer.id, "live-customer")),
     customerName: str(raw.customerName, str(customer.fullName, "مشتری")),
     customerMobile: str(raw.customerMobile, str(customer.mobile)),
@@ -375,6 +376,10 @@ export function mapBackendAdminOrder(raw: Json): AdminOrder {
       weight: `${num(it.weightKg)} کیلوگرم`,
       quantity: num(it.quantity, 1),
       unitPrice: num(it.unitPrice),
+      lineTotal:
+        it.lineTotal != null
+          ? num(it.lineTotal)
+          : num(it.quantity, 1) * num(it.unitPrice),
       image: fallbackImage("tarom"),
     })),
     subtotal: num(raw.subtotal),

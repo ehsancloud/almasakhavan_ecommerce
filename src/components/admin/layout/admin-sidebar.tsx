@@ -232,7 +232,7 @@ export function AdminSidebar({
                 className="flex min-h-11 items-center gap-2.5 rounded-2xl px-3 py-2.5 text-[13px] font-bold text-white/80 transition-colors hover:bg-white/10 hover:text-white"
               >
                 <StoreIcon className="h-4.5 w-4.5 shrink-0 text-white/75" />
-                <span className="truncate">فروشگاه حضوری (پنل حضوری)</span>
+                <span className="min-w-0 leading-snug" title="فروشگاه حضوری (پنل حضوری)">پنل فروش حضوری</span>
                 <ArrowLeftIcon className="ms-auto h-3.5 w-3.5 shrink-0 opacity-70" />
               </Link>
             </li>

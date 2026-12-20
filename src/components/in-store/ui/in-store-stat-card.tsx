@@ -86,7 +86,7 @@ export function InStoreStatCard({
 
       <p
         className={cn(
-          "text-2xl font-bold leading-none tabular-nums sm:text-[26px]",
+          "text-2xl font-bold leading-none proportional-nums sm:text-[26px]",
           styles.value,
         )}
       >

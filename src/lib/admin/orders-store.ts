@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import type {
   AdminOrder,
   AdminOrderItem,
@@ -611,11 +611,16 @@ function getSnapshot(): string {
 
 let lastLiveOrdersSync = 0;
 let liveOrdersSyncInFlight = false;
+let liveOrdersSyncDone = false;
 
 /** Live mode: refresh admin orders from the backend (admin session required). */
-function syncLiveOrders() {
-  if (!IS_LIVE_API || liveOrdersSyncInFlight) return;
-  if (Date.now() - lastLiveOrdersSync < 30_000) return;
+function syncLiveOrders(onDone?: () => void) {
+  if (!IS_LIVE_API) return;
+  if (liveOrdersSyncInFlight) return;
+  if (Date.now() - lastLiveOrdersSync < 30_000) {
+    if (liveOrdersSyncDone) onDone?.();
+    return;
+  }
   liveOrdersSyncInFlight = true;
   fetchLiveAdminOrders()
     .then((orders) => {
@@ -623,23 +628,34 @@ function syncLiveOrders() {
       writeOrders(orders);
     })
     .catch(() => {
-      // Not signed in as admin or backend unreachable: keep current snapshot.
+      // Not signed in as admin or backend unreachable: keep last live list.
     })
     .finally(() => {
       liveOrdersSyncInFlight = false;
+      liveOrdersSyncDone = true;
+      onDone?.();
     });
 }
 
 export function useAdminOrders(): { orders: AdminOrder[]; ready: boolean } {
-  useEffect(syncLiveOrders, []);
+  const [liveReady, setLiveReady] = useState(!IS_LIVE_API || liveOrdersSyncDone);
+  useEffect(() => {
+    syncLiveOrders(() => setLiveReady(true));
+  }, []);
   const raw = useSyncExternalStore(subscribe, getSnapshot, () => SERVER_SNAPSHOT);
+  // Live mode: dashboard/reports must never total sample orders pre-sync.
+  if (IS_LIVE_API && !liveReady) return { orders: [], ready: false };
   try {
     const parsed = JSON.parse(raw) as AdminOrder[];
     return {
-      orders: Array.isArray(parsed) ? parsed : INITIAL_ADMIN_ORDERS,
+      orders: Array.isArray(parsed)
+        ? parsed
+        : IS_LIVE_API
+          ? []
+          : INITIAL_ADMIN_ORDERS,
       ready: true,
     };
   } catch {
-    return { orders: INITIAL_ADMIN_ORDERS, ready: true };
+    return { orders: IS_LIVE_API ? [] : INITIAL_ADMIN_ORDERS, ready: true };
   }
 }

@@ -10,6 +10,7 @@ import {
 import { INITIAL_ADMIN_CUSTOMERS } from "@/lib/admin/customers-store";
 import { INITIAL_IN_STORE_CUSTOMERS } from "@/lib/in-store/mock-data";
 import { toCanonicalMobile } from "@/lib/mobile";
+import { isTestRecord } from "@/lib/customers/customer-counts";
 
 /**
  * UNIFIED CUSTOMER ENTITY (D02).
@@ -355,6 +356,17 @@ function syncLiveUnifiedCustomers(onDone: () => void) {
           channels: Array.from(
             new Set([...existing.channels, ...customer.channels]),
           ),
+          // Blocked (online) wins; otherwise active in either channel.
+          status:
+            existing.status === "blocked" || customer.status === "blocked"
+              ? "blocked"
+              : existing.status === "active" || customer.status === "active"
+                ? "active"
+                : "inactive",
+          createdAt:
+            existing.createdAt < customer.createdAt
+              ? existing.createdAt
+              : customer.createdAt,
           orderCountBaseline: Math.max(
             existing.orderCountBaseline,
             customer.orderCountBaseline,
@@ -369,7 +381,7 @@ function syncLiveUnifiedCustomers(onDone: () => void) {
       if (adminResult.status === "fulfilled") {
         for (const adm of adminResult.value) {
           const mobile = toCanonicalMobile(adm.mobile) ?? adm.mobile;
-          if (!mobile) continue;
+          if (!mobile || isTestRecord(adm.fullName, adm.email)) continue;
           put({
             id: adm.id,
             fullName: adm.fullName,
@@ -409,7 +421,7 @@ function syncLiveUnifiedCustomers(onDone: () => void) {
       if (partyResult.status === "fulfilled") {
         for (const party of partyResult.value) {
           const mobile = toCanonicalMobile(party.mobile) ?? party.mobile;
-          if (!mobile) continue;
+          if (!mobile || isTestRecord(party.fullName, party.group, party.note)) continue;
           put({
             id: party.id,
             fullName: party.fullName,
@@ -447,9 +459,13 @@ function syncLiveUnifiedCustomers(onDone: () => void) {
         }
       }
 
-      // Only replace the local list when at least one source answered;
-      // a failed fetch must not wipe it with seed/sample data.
-      if (byMobile.size > 0) {
+      // Only replace the local list when BOTH sources answered: replacing
+      // with one channel alone made admin/POS/unique counts flip between
+      // visits. A failed fetch keeps the previous live list (never seed).
+      if (
+        adminResult.status === "fulfilled" &&
+        partyResult.status === "fulfilled"
+      ) {
         writeUnifiedCustomers(Array.from(byMobile.values()));
       }
     })
