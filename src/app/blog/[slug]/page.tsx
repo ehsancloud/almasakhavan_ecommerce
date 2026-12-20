@@ -3,6 +3,8 @@ import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { SITE_URL } from "@/app/layout";
 import { BlogPostContent } from "@/components/blog/blog-post-content";
+import { DynamicBlogPostLoader } from "@/components/blog/dynamic-blog-post-loader";
+import { IS_LIVE_API } from "@/config/env";
 import { Footer } from "@/components/layout/footer";
 import { BlogPostPageSkeleton } from "@/components/skeletons/page-skeletons";
 import {
@@ -74,6 +76,7 @@ async function BlogPostLoader({
   const post = getBlogPostBySlug(slug);
 
   if (!post) {
+    if (IS_LIVE_API) return <DynamicBlogPostLoader slug={slug} />;
     notFound();
   }
 

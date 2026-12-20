@@ -1,6 +1,15 @@
 "use client";
 
-import { useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
+import { IS_LIVE_API } from "@/config/env";
+import {
+  fetchLiveAdminCustomers,
+  fireLive,
+  isBackendId,
+  liveCreateCustomerParty,
+  liveEnabled,
+  liveUpdateCustomer,
+} from "@/lib/live-mutations";
 import type {
   AdminCustomer,
   AdminCustomerInput,
@@ -171,7 +180,7 @@ function readCustomers(): AdminCustomer[] {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return INITIAL_ADMIN_CUSTOMERS;
     const parsed = JSON.parse(raw) as unknown;
-    return Array.isArray(parsed) && parsed.length > 0
+    return Array.isArray(parsed)
       ? (parsed as AdminCustomer[])
       : INITIAL_ADMIN_CUSTOMERS;
   } catch {
@@ -209,6 +218,10 @@ export function createAdminCustomer(input: AdminCustomerInput): AdminCustomer {
     },
   };
   writeCustomers([next, ...current]);
+  if (liveEnabled()) {
+    // Backend has no admin create-customer endpoint; record a POS party.
+    fireLive("customer create (party)", liveCreateCustomerParty(input));
+  }
   return next;
 }
 
@@ -236,6 +249,14 @@ export function updateAdminCustomer(
   const next = [...current];
   next[index] = updated;
   writeCustomers(next);
+  if (liveEnabled()) {
+    fireLive(
+      "customer update",
+      isBackendId(id)
+        ? liveUpdateCustomer(id, input)
+        : liveCreateCustomerParty(input),
+    );
+  }
   return updated;
 }
 
@@ -278,7 +299,19 @@ function getSnapshot(): string {
   }
 }
 
+let lastLiveCustomersSync = 0;
+function syncLiveCustomers() {
+  if (!IS_LIVE_API || Date.now() - lastLiveCustomersSync < 30_000) return;
+  lastLiveCustomersSync = Date.now();
+  fetchLiveAdminCustomers()
+    .then((customers) => writeCustomers(customers))
+    .catch(() => {
+      lastLiveCustomersSync = 0;
+    });
+}
+
 export function useAdminCustomers(): { customers: AdminCustomer[]; ready: boolean } {
+  useEffect(syncLiveCustomers, []);
   const raw = useSyncExternalStore(subscribe, getSnapshot, () => SERVER_SNAPSHOT);
   try {
     const parsed = JSON.parse(raw) as AdminCustomer[];

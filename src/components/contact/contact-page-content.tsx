@@ -22,6 +22,8 @@ import { SectionHeading } from "@/components/ui/section-heading";
 import { useCart } from "@/context/cart-context";
 import { CONTACT_FAQS, SITE_CONTACT } from "@/data/site";
 import { cn } from "@/lib/cn";
+import { IS_LIVE_API } from "@/config/env";
+import { fireLive, liveSubmitContact } from "@/lib/live-mutations";
 
 /**
  * Contact page content with banner, info cards, interactive map, message form, FAQs, and support CTA.
@@ -52,6 +54,17 @@ function ContactPageInner({ initialSubject }: { initialSubject: string }) {
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim() || !phone.trim() || !message.trim()) return;
+    if (IS_LIVE_API) {
+      fireLive(
+        "contact submit",
+        liveSubmitContact({
+          name: name.trim(),
+          phone: phone.trim(),
+          subject: subject.trim(),
+          message: message.trim(),
+        }),
+      );
+    }
     setSubmitted(true);
     setName("");
     setPhone("");

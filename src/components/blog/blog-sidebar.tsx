@@ -11,6 +11,8 @@ import {
 } from "@/data/blog";
 import { cn } from "@/lib/cn";
 import { toPersianDigits } from "@/lib/format";
+import { IS_LIVE_API } from "@/config/env";
+import { fireLive, liveSubmitNewsletter } from "@/lib/live-mutations";
 
 export interface BlogSidebarProps {
   selectedCategory: BlogCategorySlug | null;
@@ -72,6 +74,9 @@ export function BlogSidebar({
   const handleSubscribe = (e: React.FormEvent) => {
     e.preventDefault();
     if (!email.trim()) return;
+    if (IS_LIVE_API) {
+      fireLive("newsletter", liveSubmitNewsletter({ email: email.trim() }));
+    }
     setSubscribed(true);
     setEmail("");
   };

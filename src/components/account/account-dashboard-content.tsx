@@ -4,6 +4,7 @@ import Link from "next/link";
 import { AccountOrdersList } from "@/components/account/account-orders-list";
 import { AccountShell } from "@/components/account/account-shell";
 import { ProfileForm } from "@/components/account/profile-form";
+import { AccountAddresses } from "@/components/account/account-addresses";
 import { BoxIcon, ChevronLeftIcon, ReceiptIcon, TruckIcon, UserIcon } from "@/components/icons";
 import { useAccountOrders } from "@/lib/account-orders";
 import { useAuth } from "@/lib/auth";
@@ -59,6 +60,8 @@ export function AccountDashboardContent() {
       </section>
 
       <ProfileForm />
+
+      <AccountAddresses />
 
       <section aria-labelledby="dashboard-orders-title" className="flex flex-col gap-3">
         <div className="flex items-center justify-between gap-3">

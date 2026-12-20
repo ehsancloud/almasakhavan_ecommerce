@@ -1,6 +1,16 @@
 "use client";
 
-import { useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
+import { IS_LIVE_API } from "@/config/env";
+import {
+  fetchLiveAdminCategories,
+  fireLive,
+  isBackendId,
+  liveCreateCategory,
+  liveDeleteCategory,
+  liveEnabled,
+  liveUpdateCategory,
+} from "@/lib/live-mutations";
 import type {
   AdminCategory,
   AdminCategoryInput,
@@ -153,7 +163,7 @@ function readCategories(): AdminCategory[] {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return INITIAL_ADMIN_CATEGORIES;
     const parsed = JSON.parse(raw) as unknown;
-    return Array.isArray(parsed) && parsed.length > 0
+    return Array.isArray(parsed)
       ? (parsed as AdminCategory[])
       : INITIAL_ADMIN_CATEGORIES;
   } catch {
@@ -188,6 +198,20 @@ export function createAdminCategory(input: AdminCategoryInput): AdminCategory {
     createdAt: new Date().toISOString(),
   };
   writeCategories([next, ...current]);
+  if (liveEnabled()) {
+    fireLive(
+      "category create",
+      liveCreateCategory(input).then((created) => {
+        writeCategories(
+          readCategories().map((item) =>
+            item.id === next.id
+              ? { ...created, description: next.description, parentId: next.parentId }
+              : item,
+          ),
+        );
+      }),
+    );
+  }
   return next;
 }
 
@@ -210,6 +234,23 @@ export function updateAdminCategory(
   const next = [...current];
   next[index] = updated;
   writeCategories(next);
+  if (liveEnabled()) {
+    const work = isBackendId(id)
+      ? liveUpdateCategory(id, input)
+      : liveCreateCategory(input);
+    fireLive(
+      "category update",
+      work.then((saved) => {
+        writeCategories(
+          readCategories().map((item) =>
+            item.id === id
+              ? { ...saved, description: updated.description, parentId: updated.parentId }
+              : item,
+          ),
+        );
+      }),
+    );
+  }
   return updated;
 }
 
@@ -220,6 +261,9 @@ export function deleteAdminCategory(id: string): boolean {
     .map((item) => (item.parentId === id ? { ...item, parentId: null } : item));
   if (next.length === current.length) return false;
   writeCategories(next);
+  if (liveEnabled() && isBackendId(id)) {
+    fireLive("category delete", liveDeleteCategory(id));
+  }
   return true;
 }
 
@@ -258,7 +302,19 @@ function getSnapshot(): string {
   }
 }
 
+let lastLiveCategoriesSync = 0;
+function syncLiveCategories() {
+  if (!IS_LIVE_API || Date.now() - lastLiveCategoriesSync < 30_000) return;
+  lastLiveCategoriesSync = Date.now();
+  fetchLiveAdminCategories()
+    .then((categories) => writeCategories(categories))
+    .catch(() => {
+      lastLiveCategoriesSync = 0;
+    });
+}
+
 export function useAdminCategories(): { categories: AdminCategory[]; ready: boolean } {
+  useEffect(syncLiveCategories, []);
   const raw = useSyncExternalStore(subscribe, getSnapshot, () => SERVER_SNAPSHOT);
   try {
     const parsed = JSON.parse(raw) as AdminCategory[];

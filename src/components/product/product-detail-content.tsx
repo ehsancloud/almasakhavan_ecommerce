@@ -47,6 +47,11 @@ import { cn } from "@/lib/cn";
 import { IS_LIVE_API } from "@/config/env";
 import { fetchLiveProduct, fetchLiveProducts } from "@/lib/live-api";
 import {
+  fetchLiveWishlistSlugs,
+  fireLive,
+  liveToggleWishlist,
+} from "@/lib/live-mutations";
+import {
   calculateDiscountPercent,
   formatPrice,
   toPersianDigits,
@@ -113,6 +118,25 @@ export function ProductDetailContent({
     getBaseWeight(product),
   );
   const [isFavorite, setIsFavorite] = useState(false);
+  useEffect(() => {
+    if (!IS_LIVE_API) return;
+    let cancelled = false;
+    fetchLiveWishlistSlugs()
+      .then((slugs) => {
+        if (!cancelled && slugs.includes(product.id)) setIsFavorite(true);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [product.id]);
+  const toggleFavorite = () => {
+    const next = !isFavorite;
+    setIsFavorite(next);
+    if (IS_LIVE_API) {
+      fireLive("wishlist toggle", liveToggleWishlist(product.id, next));
+    }
+  };
   const [activeTab, setActiveTab] = useState<ProductDetailTabKey>("description");
   const tabsSectionRef = useRef<HTMLDivElement | null>(null);
 
@@ -240,7 +264,7 @@ export function ProductDetailContent({
                 title={product.title}
                 images={product.gallery}
                 isFavorite={isFavorite}
-                onToggleFavorite={() => setIsFavorite((prev) => !prev)}
+                onToggleFavorite={toggleFavorite}
               />
             </div>
 
@@ -404,7 +428,7 @@ export function ProductDetailContent({
                     isFavorite ? "حذف از علاقه‌مندی‌ها" : "افزودن به علاقه‌مندی‌ها"
                   }
                   aria-pressed={isFavorite}
-                  onClick={() => setIsFavorite((prev) => !prev)}
+                  onClick={toggleFavorite}
                   className={cn(
                     "flex h-12 w-12 shrink-0 items-center justify-center rounded-full border transition-colors cursor-pointer",
                     isFavorite

@@ -2,7 +2,7 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { BlogCard } from "@/components/blog/blog-card";
 import {
   ArrowLeftIcon,
@@ -30,6 +30,8 @@ import {
 } from "@/data/blog";
 import { CATALOG_PRODUCTS } from "@/data/products";
 import { cn } from "@/lib/cn";
+import { IS_LIVE_API } from "@/config/env";
+import { fetchLiveBlogPost } from "@/lib/live-mutations";
 import { toPersianDigits } from "@/lib/format";
 
 export interface BlogPostContentProps {
@@ -39,7 +41,21 @@ export interface BlogPostContentProps {
 /**
  * Full SEO-friendly blog article view with Table of Contents, FAQs, related products, and prev/next navigation.
  */
-export function BlogPostContent({ post }: BlogPostContentProps) {
+export function BlogPostContent({ post: initialPost }: BlogPostContentProps) {
+  const [livePost, setLivePost] = useState<BlogPost | null>(null);
+  useEffect(() => {
+    if (!IS_LIVE_API) return;
+    let cancelled = false;
+    fetchLiveBlogPost(initialPost.slug)
+      .then((found) => {
+        if (!cancelled && found) setLivePost(found);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [initialPost.slug]);
+  const post = livePost ?? initialPost;
   const { totalCount } = useCart();
   const [copied, setCopied] = useState(false);
   const [openFaqIndex, setOpenFaqIndex] = useState<number | null>(0);

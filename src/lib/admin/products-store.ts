@@ -9,7 +9,15 @@ import type {
 } from "@/lib/admin/catalog-types";
 import { getAdminCategoryById, INITIAL_ADMIN_CATEGORIES } from "@/lib/admin/categories-store";
 import { IS_LIVE_API } from "@/config/env";
-import { fetchLiveAdminProducts } from "@/lib/live-api";
+import {
+  fetchLiveAdminProductsFull,
+  fireLive,
+  isBackendId,
+  liveCreateProduct,
+  liveDeleteProduct,
+  liveEnabled,
+  liveUpdateProduct,
+} from "@/lib/live-mutations";
 
 /**
  * PRODUCTS & VARIANTS MOCK ADAPTER — single seam to replace with `/api/admin/products`.
@@ -384,7 +392,7 @@ export function readAdminProducts(): AdminProduct[] {
     const raw = window.localStorage.getItem(PRODUCTS_STORAGE_KEY);
     if (!raw) return INITIAL_ADMIN_PRODUCTS;
     const parsed = JSON.parse(raw) as unknown;
-    return Array.isArray(parsed) && parsed.length > 0
+    return Array.isArray(parsed)
       ? (parsed as AdminProduct[]).map(normalizeProduct)
       : INITIAL_ADMIN_PRODUCTS;
   } catch {
@@ -444,6 +452,18 @@ export function createAdminProduct(
   };
 
   writeAdminProducts([product, ...current]);
+  if (liveEnabled()) {
+    fireLive(
+      "product create",
+      liveCreateProduct(input).then((created) => {
+        writeAdminProducts(
+          readAdminProducts().map((item) =>
+            item.id === product.id ? created : item,
+          ),
+        );
+      }),
+    );
+  }
   return product;
 }
 
@@ -499,6 +519,19 @@ export function updateAdminProduct(
   const next = [...current];
   next[index] = updated;
   writeAdminProducts(next);
+  if (liveEnabled()) {
+    const work = isBackendId(id)
+      ? liveUpdateProduct(id, input, prevProduct)
+      : liveCreateProduct(input);
+    fireLive(
+      "product update",
+      work.then((saved) => {
+        writeAdminProducts(
+          readAdminProducts().map((item) => (item.id === id ? saved : item)),
+        );
+      }),
+    );
+  }
   return updated;
 }
 
@@ -507,6 +540,9 @@ export function deleteAdminProduct(id: string): boolean {
   const next = current.filter((item) => item.id !== id);
   if (next.length === current.length) return false;
   writeAdminProducts(next);
+  if (liveEnabled() && isBackendId(id)) {
+    fireLive("product delete", liveDeleteProduct(id));
+  }
   return true;
 }
 
@@ -569,12 +605,10 @@ function syncLiveProducts() {
   if (!IS_LIVE_API || liveProductsSyncInFlight) return;
   if (Date.now() - lastLiveProductsSync < 30_000) return;
   liveProductsSyncInFlight = true;
-  fetchLiveAdminProducts()
+  fetchLiveAdminProductsFull()
     .then((products) => {
-      if (products.length > 0) {
-        lastLiveProductsSync = Date.now();
-        writeAdminProducts(products);
-      }
+      lastLiveProductsSync = Date.now();
+      writeAdminProducts(products);
     })
     .catch(() => {
       // Backend unreachable: keep the last cached/mock snapshot.

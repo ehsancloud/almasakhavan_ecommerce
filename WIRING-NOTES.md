@@ -19,73 +19,115 @@ Mock: set `NEXT_PUBLIC_API_MODE=mock` (and `NEXT_PUBLIC_SMS_MODE=mock`) and
 rebuild/restart. `NEXT_PUBLIC_*` values are baked in at build time, so
 changing mode requires `npm run build` + restart, not just a restart.
 
+## How mutations are wired
+
+Stores keep their synchronous optimistic localStorage behaviour. In live
+mode each store additionally calls `src/lib/live-mutations.ts`, then
+reconciles the local entry with the backend entity (real id/code) so later
+edits/deletes hit the right record. List hooks refresh from the backend on
+mount (30s throttle); server-originated writes are suppressed so a refresh
+never echoes back as a mutation. Settings/POS array stores diff-sync
+(create/update/delete) from `writeSetting` in
+`src/lib/admin/settings-store.ts`. A failed live call is logged to the
+console and the next list refresh restores backend truth; the optimistic UI
+never blocks on the network.
+
 ## Wired to the live backend
 
 - **API client** (`src/api/client.ts`): unwraps `{success,data,message,meta}`,
   preserves `meta` for paginated lists, maps nested/top-level errors, sends
   `credentials: "include"` + `x-guest-token`, and retries once after
   `POST /api/v1/auth/refresh` on 401 (except auth endpoints).
-- **Mappers/fetchers** (`src/lib/live-api.ts`): backend product/category/
-  order/shipping shapes mapped onto existing frontend types; media URLs
-  resolved against `NEXT_PUBLIC_MEDIA_BASE_URL`.
-- **Storefront home**: best sellers + category sections + category tiles from
-  `GET /api/v1/products` and `GET /api/v1/categories`.
-- **Catalog** (`/products`): live products, variant-aware pricing/cart lines,
-  price filter range widened for real Toman prices.
-- **Product detail** (`/products/[slug]`): live product + similar products;
-  dynamic loader fetches live by slug for non-static slugs.
-- **Customer auth**: OTP request/verify against
-  `/api/v1/auth/customer/otp/*`, HttpOnly cookie session, profile cached
-  locally for synchronous rendering, `PATCH /api/v1/me` for name/email,
-  live logout. New numbers: account is created during verify with a
-  placeholder name, then the real name is set via `PATCH /api/v1/me`
-  (backend consumes the OTP before checking registration, so a two-step
-  verify-then-register with the same code is impossible).
-- **Account orders**: `GET /api/v1/account/orders` mapped to the account UI.
-- **Cart**: local lines carry backend variant IDs; live mode starts empty and
-  drops stale mock lines. Server cart is synced at checkout
-  (`POST /cart/items`, `POST /cart/coupon`).
-- **Checkout**: shipping methods from `GET /api/v1/shipping-methods`,
-  server repricing via `POST /api/v1/checkout/preview`, coupon validation via
-  `POST /api/v1/discounts/validate`, order creation via
-  `POST /api/v1/checkout/orders` (Idempotency-Key), redirect to the payment
-  URL returned by the backend (Zarinpal sandbox locally).
-- **Admin auth**: password + mandatory OTP via `/api/v1/auth/admin/login` +
-  `/otp/verify`, session identity from `GET /api/v1/admin/me`, live
-  resend/logout. Demo credential guide hidden in live mode. Usernames
-  `admin`/`writer`/`support`/`pos` map to the seeded emails; email or mobile
-  also work directly.
-- **Admin data**: products store syncs from the live catalog, orders store
-  syncs from `GET /api/v1/admin/orders` (admin session required), dashboard
-  KPI cards overlay `GET /api/v1/admin/dashboard/summary`. This feeds the
-  admin dashboard, products list, orders list and recent-orders table.
-- **POS/in-store**: shared admin login; dashboard KPI cards overlay
-  `GET /api/v1/in-store/dashboard`; inventory/products read via the synced
-  products store.
-- **Legacy service layer** (`src/lib/services`): paths corrected to
-  `/api/v1/...` with live mappers for products/shipping/orders.
+- **Storefront**: home/catalog/product detail from live products/categories;
+  blog list + detail overlay from `GET /api/v1/blog` / `/blog/:slug`
+  (non-fixture slugs load dynamically in live mode); contact form
+  `POST /contact`; wholesale form `POST /wholesale-requests`; newsletter
+  (footer + blog sidebar) `POST /newsletter`; wishlist toggle on product
+  card/detail `POST|DELETE /me/wishlist` (+ initial state from
+  `GET /me/wishlist`); order tracking `POST /orders/track` (numeric codes
+  accepted in live mode).
+- **Customer auth/account**: OTP request/verify, profile `PATCH /me`,
+  account orders, support tickets (list/create/reply via `/me/tickets`),
+  address book CRUD via `/me/addresses` (new section on the account
+  dashboard; localStorage in mock mode), review submission
+  `POST /reviews`.
+- **Cart/checkout**: server cart sync, shipping methods, checkout preview,
+  coupon validation, order creation with Idempotency-Key, payment redirect.
+- **Admin auth**: password + mandatory OTP, `GET /admin/me`, resend/logout.
+- **Admin mutations** (all with live list refresh): product
+  create/update/delete including variants (removed variants are deactivated;
+  stock changes go through the backend kardex), category CRUD, order status
+  (`PATCH /admin/orders/:code/status`) and order edit (note/shipping/
+  discount + status), coupon CRUD (Jalali dates converted both ways), blog
+  CRUD (category resolved/created via `/admin/blog-categories`), banner CRUD,
+  social links upsert, settings groups (general/home/payment-shipping/seo/
+  location via `PATCH /admin/settings/:group`; placeholder merchant id is
+  never sent), home-section toggles, page blocks upsert, shipping-method
+  CRUD, panel admins (create with password, edit, delete), SMS template
+  save, ticket reply/status, review moderation, customer update, manual
+  inventory adjustments (`POST /admin/inventory/adjustments`).
+- **Admin dashboard**: summary KPIs, sales chart
+  (`GET /admin/dashboard/sales-chart`), recent activities
+  (`GET /admin/dashboard/recent-activities`), recent orders/top products
+  derived from live orders/products.
+- **POS / in-store** (diff-sync + live list refresh): parties (customers +
+  suppliers) CRUD with balances, sales invoice create (stock + ledger),
+  invoice note/method edit, settle, cancel; purchases create (inventory on
+  receipt), receipt-status/note edit, delete; cheques CRUD + status
+  transitions + reminder; payment docs create/edit/cancel (the auto-receipt
+  generated by cheque cashing is not double-posted — the backend cheque
+  transition already posts the ledger entry); wholesale leads list, status,
+  notes, convert-to-party; POS settings; inventory manual adjustments.
+  Sale/purchase/order stock movements are not re-posted as adjustments —
+  those backend transactions already move stock.
 
-## Still mock / gaps
+## Still mock / gaps (with reasons)
 
-- Admin mutations (product create/edit/delete, order status changes,
-  categories, blog, discounts, settings, tickets, reviews moderation,
-  customers CRM) still write to localStorage stores; read paths above are
-  live, writes are not yet sent to the backend.
-- POS mutations and lists (invoices, purchases, cheques, payments,
-  wholesale, parties) still use local mock stores; only dashboard KPIs and
-  product/inventory reads are live.
-- Blog, wholesale request form, contact, reviews submission UI, wishlist,
-  banners/home sections, site settings: still static/mock in the UI even
-  though backend endpoints exist.
-- Sales chart + recent activities on the admin dashboard are still fixture
-  data (summary KPIs, recent orders and top products are live-derived).
-- Account support tickets, addresses book, profile extras beyond name/email:
-  still local.
-- Order tracking page still uses the local demo lookup.
-- Coupon discount is validated + previewed and applied to the server cart
-  before order creation; final discount is whatever the backend computes.
+- **Admin customer create**: backend has no admin create-customer endpoint.
+  The form records a POS party instead; the customer list refreshes from
+  `GET /admin/customers`, so a party-only record will not persist in that
+  list. Customer address fields in the admin form are not sent (admin
+  customer update accepts name/email/status/nationalId only);
+  `inactive` maps to backend `BLOCKED` (no inactive user status).
+- **Admin-initiated ticket create**: backend only creates tickets for the
+  signed-in customer (`POST /me/tickets`); from the admin panel the ticket
+  is owned by the admin account. Reply/status are fully live.
+- **Review reply/delete**: no backend endpoints; admin reply and delete stay
+  local (replies are preserved across live list refreshes). Moderation and
+  submission are live.
+- **Order full edit**: backend edit accepts note/address/shipping/discount;
+  item/customer/payment-method edits in the form stay local.
+- **Category parent/description, banner short text, product unit/quality
+  nuances**: no matching backend fields (category parent/description and
+  banner short text are kept locally; quality `ممتاز` maps to `GRADE_1`).
+  Product images are only sent when they are absolute URLs (uploads are not
+  wired into the product form).
+- **Sales invoice / purchase / payment edit**: backend edits are partial
+  (invoice note/method + settle/cancel; purchase receipt/note; payment
+  description/tracking). Line-item edits after creation stay local.
+- **SMS provider config** (API key/sender) and SMS log stay local; template
+  body/active saves are live. Cheque reminder SMS uses the backend remind
+  endpoint when the reminder timestamp changes.
+- **Reports pages** still compute from the (now live-synced) local stores
+  rather than the backend report endpoints.
 - Real SMS and real Zarinpal are backend configuration (console SMS +
   sandbox locally); OTP codes appear in the backend log in dev.
+
+## Verification (2026-12-20, live backend on RubikPC)
+
+Admin password+OTP session; throwaway entities created → read → updated →
+deleted (seeded catalog untouched; order #10001 status changed and
+restored; POS stock movements netted to zero via cancel/delete):
+119 API checks, 0 failures. Covered: categories, products+variants,
+inventory adjustments, coupons, blog posts/categories, banners, social
+links, settings groups, home sections, page blocks, shipping methods, SMS
+templates, panel admins, order status + tracking, customers, reviews
+(list/moderate/submit), dashboard chart/activities, tickets
+(create/customer+admin reply/status), POS parties/invoices/settle/
+purchases/cheques+transition/payment docs/settings, wholesale
+submit/status/convert, contact, newsletter, and a fresh customer OTP
+session for addresses + wishlist. Per-call statuses are in `setup.log`
+(`[live-wire] API ...`).
 
 ## Notes
 

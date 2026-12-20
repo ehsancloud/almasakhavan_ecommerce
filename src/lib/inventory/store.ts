@@ -1,6 +1,12 @@
 "use client";
 
 import { useSyncExternalStore } from "react";
+import {
+  fireLive,
+  isBackendId,
+  liveAdjustInventory,
+  liveEnabled,
+} from "@/lib/live-mutations";
 import type { CatalogProduct, ProductCategory, RiceQuality } from "@/data/products";
 import type { AdminProduct, ProductVariant } from "@/lib/admin/catalog-types";
 import {
@@ -264,6 +270,25 @@ export function recordBatchStockMovements(
   if (created.length > 0) {
     writeAdminProducts(products);
     writeMovements([...created.reverse(), ...currentMovements]);
+    // Only manual adjustments are standalone backend writes; sale/purchase/
+    // order movements are already posted by those backend transactions.
+    if (liveEnabled()) {
+      for (const movement of created) {
+        if (
+          movement.type === "manual_adjustment" &&
+          isBackendId(movement.variantId)
+        ) {
+          fireLive(
+            "inventory adjustment",
+            liveAdjustInventory(
+              movement.variantId,
+              movement.delta,
+              movement.reason ?? movement.note ?? "تعدیل دستی موجودی",
+            ),
+          );
+        }
+      }
+    }
   }
   return { ok: true, movements: created };
 }

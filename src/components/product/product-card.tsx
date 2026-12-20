@@ -17,6 +17,8 @@ import { Button, type ButtonVariant } from "@/components/ui/button";
 import { Price, type PriceSize } from "@/components/ui/price";
 import { cn } from "@/lib/cn";
 import { toPersianDigits } from "@/lib/format";
+import { IS_LIVE_API } from "@/config/env";
+import { fireLive, liveToggleWishlist } from "@/lib/live-mutations";
 
 export type ProductCardVariant = "elevated" | "outlined" | "flat";
 export type ProductCardLayout = "vertical" | "horizontal";
@@ -390,6 +392,7 @@ function CartMorphAction({
  * custom badges, discount pricing, wishlist toggle, and smooth cart morphing.
  */
 export function ProductCard({
+  id,
   title,
   subtitle,
   image,
@@ -455,6 +458,15 @@ export function ProductCard({
     const next = !favoriteActive;
     if (isFavorite === undefined) {
       setInternalFavorite(next);
+    }
+    if (IS_LIVE_API && !onToggleFavorite) {
+      const slug =
+        typeof id === "string" && id
+          ? id
+          : typeof href === "string"
+            ? href.split("/").filter(Boolean).pop()
+            : undefined;
+      if (slug) fireLive("wishlist toggle", liveToggleWishlist(slug, next));
     }
     onToggleFavorite?.(next);
   };

@@ -12,6 +12,7 @@ import { toCanonicalMobile } from "@/lib/mobile";
 import { findUserByMobile } from "@/lib/auth";
 import { IS_LIVE_API } from "@/config/env";
 import { fetchLiveAccountOrders } from "@/lib/live-api";
+import { liveTrackOrder } from "@/lib/live-mutations";
 
 /**
  * Client-side order store (mock) backing the account panel and guest order tracking.
@@ -271,6 +272,13 @@ export type TrackOutcome =
  * number belong to the same order. Any mismatch yields the same generic "not-found" result.
  */
 export async function trackOrder(orderNumber: string, mobile: string): Promise<TrackOutcome> {
+  if (IS_LIVE_API) {
+    const order = await liveTrackOrder(
+      normalizeOrderCode(orderNumber),
+      toCanonicalMobile(mobile) ?? mobile,
+    );
+    return order ? { status: "found", order } : { status: "not-found" };
+  }
   const retryAfter = trackRateLimitRemaining();
   if (retryAfter > 0) return { status: "rate-limited", retryAfter };
 

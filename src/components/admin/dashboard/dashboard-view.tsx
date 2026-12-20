@@ -50,6 +50,7 @@ import {
   fetchAdminDashboardSummary,
   type AdminDashboardSummary,
 } from "@/lib/live-api";
+import { fetchLiveRecentActivities } from "@/lib/live-mutations";
 
 const ACTIVITY_DOT_CLASS: Record<RecentActivityItem["tone"], string> = {
   primary: "bg-brand-primary",
@@ -261,6 +262,26 @@ export function AdminDashboardView() {
   const { tickets } = useAdminTickets();
   const [liveSummary, setLiveSummary] =
     useState<AdminDashboardSummary | null>(null);
+  const [liveActivities, setLiveActivities] = useState<
+    RecentActivityItem[] | null
+  >(null);
+
+  useEffect(() => {
+    if (!IS_LIVE_API) return;
+    let cancelled = false;
+    fetchLiveRecentActivities()
+      .then((items) => {
+        if (!cancelled && items) {
+          setLiveActivities(
+            items.map((item) => ({ ...item, tone: "primary" as const })),
+          );
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     if (!IS_LIVE_API) return;
@@ -648,7 +669,7 @@ export function AdminDashboardView() {
         </div>
         <div className="xl:col-span-4">
           <RecentActivitiesCard
-            activities={SUPER_ADMIN_ACTIVITIES}
+            activities={liveActivities ?? SUPER_ADMIN_ACTIVITIES}
             subtitle="رخدادهای لحظه‌ای ثبت‌شده در فروشگاه"
           />
         </div>

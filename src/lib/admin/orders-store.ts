@@ -14,6 +14,12 @@ import { STORAGE_KEYS } from "@/lib/config/storage-keys";
 import { resolveStatus } from "@/lib/admin/status";
 import { IS_LIVE_API } from "@/config/env";
 import { fetchLiveAdminOrders } from "@/lib/live-api";
+import {
+  fireLive,
+  liveEditOrder,
+  liveEnabled,
+  liveUpdateOrderStatus,
+} from "@/lib/live-mutations";
 
 /**
  * ORDERS MOCK ADAPTER — single seam to replace with `/api/admin/orders`.
@@ -322,7 +328,7 @@ function readOrders(): AdminOrder[] {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return INITIAL_ADMIN_ORDERS;
     const parsed = JSON.parse(raw) as unknown;
-    return Array.isArray(parsed) && parsed.length > 0
+    return Array.isArray(parsed)
       ? (parsed as AdminOrder[])
       : INITIAL_ADMIN_ORDERS;
   } catch {
@@ -372,6 +378,9 @@ export function updateAdminOrderStatus(
   const next = [...current];
   next[index] = updated;
   writeOrders(next);
+  if (liveEnabled()) {
+    fireLive("order status", liveUpdateOrderStatus(code, nextStatus));
+  }
   return updated;
 }
 
@@ -469,6 +478,18 @@ export function updateAdminOrderFull(
   const next = [...current];
   next[index] = updated;
   writeOrders(next);
+  if (liveEnabled()) {
+    fireLive(
+      "order edit",
+      liveEditOrder(code, {
+        status: patch.status,
+        shippingCost: patch.shippingCost,
+        discount: patch.discount,
+        internalNote: patch.internalNote,
+        shippingAddress: patch.shippingAddress,
+      }),
+    );
+  }
   return updated;
 }
 

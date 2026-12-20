@@ -14,6 +14,8 @@ import {
 } from "@/components/icons";
 import { FOOTER_LINK_GROUPS, type FooterLinkGroup } from "@/data/home";
 import { cn } from "@/lib/cn";
+import { IS_LIVE_API } from "@/config/env";
+import { fireLive, liveSubmitNewsletter } from "@/lib/live-mutations";
 
 export interface FooterProps {
   linkGroups?: FooterLinkGroup[];
@@ -41,6 +43,9 @@ export function Footer({
     e.preventDefault();
     const trimmed = email.trim();
     if (!trimmed) return;
+    if (IS_LIVE_API) {
+      fireLive("newsletter", liveSubmitNewsletter({ email: trimmed }));
+    }
     setSubscribed(true);
     setEmail("");
   };

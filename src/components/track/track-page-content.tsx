@@ -11,6 +11,7 @@ import { toPersianDigits } from "@/lib/format";
 import { isValidMobile, normalizeMobile } from "@/lib/mobile";
 import { normalizeOrderCode, type DemoOrder } from "@/lib/orders";
 import { trackOrder } from "@/lib/account-orders";
+import { IS_LIVE_API } from "@/config/env";
 import { TrackResult } from "@/components/track/track-result";
 
 interface FieldErrors {
@@ -35,8 +36,15 @@ export function TrackPageContent() {
   const validate = (): FieldErrors => {
     const next: FieldErrors = {};
     if (!orderNumber.trim()) next.orderNumber = "شماره سفارش را وارد کنید.";
-    else if (!/^AK-[A-Z0-9]{4,14}$/.test(normalizeOrderCode(orderNumber)))
-      next.orderNumber = "شماره سفارش معتبر نیست (مثال: AK-10482).";
+    else if (
+      IS_LIVE_API
+        ? !/^#?\d{4,}$/.test(orderNumber.trim()) &&
+          !/^AK-[A-Z0-9]{4,14}$/.test(normalizeOrderCode(orderNumber))
+        : !/^AK-[A-Z0-9]{4,14}$/.test(normalizeOrderCode(orderNumber))
+    )
+      next.orderNumber = IS_LIVE_API
+        ? "شماره سفارش معتبر نیست (مثال: 10001)."
+        : "شماره سفارش معتبر نیست (مثال: AK-10482).";
 
     if (!mobile.trim()) next.mobile = "شماره موبایل را وارد کنید.";
     else if (!isValidMobile(mobile))

@@ -1,6 +1,16 @@
 "use client";
 
-import { useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
+import { IS_LIVE_API } from "@/config/env";
+import {
+  fetchLiveTickets,
+  fireLive,
+  liveAdminTicketReply,
+  liveCreateTicket,
+  liveCustomerTicketReply,
+  liveEnabled,
+  liveUpdateTicketStatus,
+} from "@/lib/live-mutations";
 import type {
   AdminTicket,
   AdminTicketCreateInput,
@@ -221,7 +231,7 @@ function readTickets(): AdminTicket[] {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return INITIAL_ADMIN_TICKETS;
     const parsed = JSON.parse(raw) as unknown;
-    return Array.isArray(parsed) && parsed.length > 0
+    return Array.isArray(parsed)
       ? (parsed as AdminTicket[])
       : INITIAL_ADMIN_TICKETS;
   } catch {
@@ -272,6 +282,20 @@ export function createAdminTicket(input: AdminTicketCreateInput): AdminTicket {
     ],
   };
   writeTickets([next, ...current]);
+  if (liveEnabled()) {
+    fireLive(
+      "ticket create",
+      liveCreateTicket(input).then((created) => {
+        writeTickets(
+          readTickets().map((item) =>
+            item.code === next.code
+              ? { ...created, customerName: next.customerName, customerMobile: next.customerMobile }
+              : item,
+          ),
+        );
+      }),
+    );
+  }
   return next;
 }
 
@@ -303,6 +327,9 @@ export function addAdminTicketReply(
   const next = [...current];
   next[index] = updated;
   writeTickets(next);
+  if (liveEnabled()) {
+    fireLive("ticket admin reply", liveAdminTicketReply(code, body.trim()));
+  }
   if (target.customerMobile) {
     void smsProvider.send({
       to: target.customerMobile,
@@ -348,6 +375,9 @@ export function addCustomerTicketReply(
   const next = [...current];
   next[index] = updated;
   writeTickets(next);
+  if (liveEnabled()) {
+    fireLive("ticket customer reply", liveCustomerTicketReply(code, body.trim()));
+  }
   return updated;
 }
 
@@ -366,6 +396,9 @@ export function updateAdminTicketStatus(
   const next = [...current];
   next[index] = updated;
   writeTickets(next);
+  if (liveEnabled()) {
+    fireLive("ticket status", liveUpdateTicketStatus(code, status));
+  }
   return updated;
 }
 
@@ -413,7 +446,19 @@ function getSnapshot(): string {
   }
 }
 
+let lastLiveTicketsSync = 0;
+function syncLiveTickets() {
+  if (!IS_LIVE_API || Date.now() - lastLiveTicketsSync < 30_000) return;
+  lastLiveTicketsSync = Date.now();
+  fetchLiveTickets()
+    .then((tickets) => writeTickets(tickets))
+    .catch(() => {
+      lastLiveTicketsSync = 0;
+    });
+}
+
 export function useAdminTickets(): { tickets: AdminTicket[]; ready: boolean } {
+  useEffect(syncLiveTickets, []);
   const raw = useSyncExternalStore(subscribe, getSnapshot, () => SERVER_SNAPSHOT);
   try {
     const parsed = JSON.parse(raw) as AdminTicket[];
