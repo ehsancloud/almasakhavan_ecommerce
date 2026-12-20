@@ -31,6 +31,10 @@ export function BestSellersSection({
   onQuantityChange,
   className,
 }: BestSellersSectionProps) {
+  // Out-of-stock last, original order kept inside each group.
+  const orderedProducts = [...products].sort(
+    (a, b) => Number(a.inStock === false) - Number(b.inStock === false),
+  );
   return (
     <section className={cn("mx-auto w-full max-w-7xl px-4 sm:px-6 lg:px-10", className)}>
       <SectionHeading
@@ -45,7 +49,7 @@ export function BestSellersSection({
         mobileControls
         trackClassName="-mx-4 px-4 sm:mx-0 sm:px-0 gap-3.5 lg:grid lg:grid-cols-4 lg:gap-5 lg:overflow-visible lg:pb-0"
       >
-        {products.map((product) => (
+        {orderedProducts.map((product) => (
           <ProductCard
             key={product.id}
             id={product.id}
@@ -59,6 +63,7 @@ export function BestSellersSection({
             imageWrapperClassName="bg-[#EEF3E4]"
             href={product.href}
             badge={product.badge}
+            inStock={product.inStock ?? true}
             quantity={quantities?.[product.id]}
             onQuantityChange={
               onQuantityChange

@@ -294,22 +294,6 @@ export function SearchBox({
           )}
         />
 
-        {trimmedQuery && !isLoading && (
-          <button
-            type="button"
-            aria-label="پاک کردن جستجو"
-            onClick={() => {
-              setQuery("");
-              setDebouncedQuery("");
-              setHighlightedIndex(-1);
-              inputRef.current?.focus();
-            }}
-            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-text-muted transition-colors hover:bg-surface-light hover:text-text-primary cursor-pointer"
-          >
-            <CloseIcon className="h-3.5 w-3.5" />
-          </button>
-        )}
-
         {variant !== "header" && (
           <button
             type="submit"
@@ -319,11 +303,24 @@ export function SearchBox({
           </button>
         )}
 
-        {showCloseButton && (
+        {/* Single X: clears the query first, then closes the search.
+            (Previously clear + close rendered side by side, plus the
+            native type=search cancel button — see globals.css.) */}
+        {(trimmedQuery || showCloseButton) && (
           <button
             type="button"
-            aria-label="بستن جستجو"
-            onClick={() => onClose?.()}
+            aria-label={trimmedQuery ? "پاک کردن جستجو" : "بستن جستجو"}
+            title={trimmedQuery ? "پاک کردن جستجو" : "بستن جستجو"}
+            onClick={() => {
+              if (trimmedQuery) {
+                setQuery("");
+                setDebouncedQuery("");
+                setHighlightedIndex(-1);
+                inputRef.current?.focus();
+              } else {
+                onClose?.();
+              }
+            }}
             className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-text-muted transition-colors hover:bg-surface-light hover:text-text-primary cursor-pointer"
           >
             <CloseIcon className="h-4 w-4" />

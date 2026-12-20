@@ -16,12 +16,17 @@ import { Header } from "@/components/layout/header";
 import { ProductCard } from "@/components/product/product-card";
 import { Button } from "@/components/ui/button";
 import { HorizontalScrollTrack } from "@/components/ui/horizontal-scroll-track";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useCart, type CartItem } from "@/context/cart-context";
 import { formatPrice, toPersianDigits } from "@/lib/format";
 import { formatWeight, getBaseWeight } from "@/data/products";
 import { IS_LIVE_API } from "@/config/env";
-import { fetchLiveProducts } from "@/lib/live-api";
+import {
+  fetchLiveProducts,
+  loadAppliedCoupon,
+  saveAppliedCoupon,
+  validateLiveCoupon,
+} from "@/lib/live-api";
 import {
   getEffectiveShippingCost,
   useShippingMethods,
@@ -351,6 +356,81 @@ export function CartPageContent() {
   }, []);
   const recommendedProducts = liveRecommended ?? RECOMMENDED_PRODUCTS;
 
+  // Coupon (live mode): validated server-side, handed off to checkout via
+  // sessionStorage, and re-validated whenever the subtotal changes so a
+  // min-order/usage rule can never leave a stale discount on screen.
+  const [couponCode, setCouponCode] = useState("");
+  const [appliedCoupon, setAppliedCoupon] = useState<{
+    code: string; discount: number; freeShipping: boolean;
+  } | null>(null);
+  const [couponMessage, setCouponMessage] = useState<string | null>(null);
+  const [couponOk, setCouponOk] = useState(false);
+  const [couponBusy, setCouponBusy] = useState(false);
+  const couponValidatedSubtotal = useRef<number | null>(null);
+  const couponRestoreAttempted = useRef(false);
+
+  const applyCoupon = async (rawCode: string) => {
+    const code = rawCode.trim();
+    if (!code || subtotal <= 0) return;
+    setCouponCode(code);
+    setCouponBusy(true);
+    setCouponMessage(null);
+    try {
+      const result = await validateLiveCoupon(code, subtotal);
+      if (result.valid) {
+        setAppliedCoupon({ code, discount: result.discount, freeShipping: result.freeShipping });
+        couponValidatedSubtotal.current = subtotal;
+        saveAppliedCoupon(code);
+        setCouponOk(true);
+        setCouponMessage(
+          result.freeShipping
+            ? "کد ارسال رایگان با موفقیت اعمال شد."
+            : `کد تخفیف با موفقیت اعمال شد؛ ${formatPrice(result.discount)} تومان تخفیف.`,
+        );
+      } else {
+        setAppliedCoupon(null);
+        saveAppliedCoupon(null);
+        setCouponOk(false);
+        setCouponMessage(result.message ?? "کد تخفیف معتبر نیست.");
+      }
+    } catch (err) {
+      setAppliedCoupon(null);
+      saveAppliedCoupon(null);
+      setCouponOk(false);
+      setCouponMessage(err instanceof Error ? err.message : "کد تخفیف معتبر نیست.");
+    } finally {
+      setCouponBusy(false);
+    }
+  };
+
+  const removeCoupon = () => {
+    setAppliedCoupon(null);
+    setCouponCode("");
+    setCouponMessage(null);
+    couponValidatedSubtotal.current = null;
+    saveAppliedCoupon(null);
+  };
+
+  // Restore a coupon applied earlier in this session (cart <-> checkout).
+  useEffect(() => {
+    if (!IS_LIVE_API || couponRestoreAttempted.current || subtotal <= 0) return;
+    couponRestoreAttempted.current = true;
+    const saved = loadAppliedCoupon();
+    if (saved) queueMicrotask(() => void applyCoupon(saved));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [subtotal]);
+
+  // Re-validate when the cart total moves (min-order, percent discount, ...).
+  useEffect(() => {
+    if (!IS_LIVE_API || !appliedCoupon || subtotal <= 0) return;
+    if (couponValidatedSubtotal.current === subtotal) return;
+    void applyCoupon(appliedCoupon.code);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [subtotal, appliedCoupon?.code]);
+
+  const couponDiscount = appliedCoupon?.discount ?? 0;
+  const effectiveShippingCost = appliedCoupon?.freeShipping ? 0 : shippingCost;
+
   return (
     <>
       <Header activePath="/cart" cartCount={totalCount} sticky />
@@ -446,13 +526,63 @@ export function CartPageContent() {
             )}
           </div>
 
-          {/* Left Column (RTL End): Order Summary */}
-          <OrderSummaryCard
-            subtotal={subtotal}
-            itemCount={totalCount}
-            shippingCost={shippingCost}
-            className="lg:sticky lg:top-24"
-          />
+          {/* Left Column (RTL End): Coupon + Order Summary */}
+          <div className="flex flex-col gap-4 lg:sticky lg:top-24">
+            {IS_LIVE_API && items.length > 0 && (
+              <section
+                aria-label="کد تخفیف"
+                className="flex flex-col gap-2 rounded-[24px] border border-border-subtle bg-white p-5 shadow-card"
+              >
+                <h2 className="text-sm font-bold text-brand-dark">کد تخفیف</h2>
+                <div className="flex gap-2">
+                  <input
+                    value={couponCode}
+                    onChange={(e) => setCouponCode(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        void applyCoupon(couponCode);
+                      }
+                    }}
+                    placeholder="کد تخفیف را وارد کنید"
+                    aria-label="کد تخفیف"
+                    className="h-11 min-w-0 flex-1 rounded-xl border border-border-subtle bg-white px-3 text-sm outline-none focus:border-brand-primary"
+                  />
+                  <Button
+                    type="button"
+                    size="sm"
+                    isLoading={couponBusy}
+                    onClick={() => void applyCoupon(couponCode)}
+                  >
+                    اعمال کد
+                  </Button>
+                </div>
+                {appliedCoupon && (
+                  <button
+                    type="button"
+                    onClick={removeCoupon}
+                    className="self-start text-[11px] font-bold text-rose-text transition-colors hover:underline"
+                  >
+                    حذف کد تخفیف «{appliedCoupon.code}»
+                  </button>
+                )}
+                {couponMessage && (
+                  <p
+                    role="status"
+                    className={`text-xs font-bold ${couponOk ? "text-brand-dark" : "text-rose-text"}`}
+                  >
+                    {couponMessage}
+                  </p>
+                )}
+              </section>
+            )}
+            <OrderSummaryCard
+              subtotal={subtotal}
+              itemCount={totalCount}
+              shippingCost={effectiveShippingCost}
+              discount={couponDiscount}
+            />
+          </div>
         </section>
 
         {/* 4-Item Trust Strip */}

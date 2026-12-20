@@ -11,6 +11,7 @@ import {
   LogOutIcon,
   ReceiptIcon,
   UserIcon,
+  WalletIcon,
 } from "@/components/icons";
 import { useSiteContact } from "@/lib/site-contact";
 import { useAdminAuth } from "@/lib/admin/auth";
@@ -26,6 +27,7 @@ interface NavEntry {
 const NAV_ENTRIES: NavEntry[] = [
   { label: "پیشخوان", href: "/account", icon: <GridIcon className="h-4 w-4" />, exact: true },
   { label: "سفارش‌های من", href: "/account/orders", icon: <ReceiptIcon className="h-4 w-4" /> },
+  { label: "کیف پول", href: "/account/wallet", icon: <WalletIcon className="h-4 w-4" /> },
   { label: "پیگیری سفارش", href: "/track", icon: <BoxIcon className="h-4 w-4" /> },
   { label: "پشتیبانی", href: "/account/support", icon: <HeadsetIcon className="h-4 w-4" /> },
   { label: "اطلاعات حساب", href: "/account/profile", icon: <UserIcon className="h-4 w-4" /> },

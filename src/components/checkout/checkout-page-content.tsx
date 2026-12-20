@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import Link from "next/link";
 import { CheckoutSteps } from "@/components/checkout/checkout-steps";
 import { CheckoutSummaryCard } from "@/components/checkout/checkout-summary-card";
 import { SelectField, TextAreaField, TextField } from "@/components/checkout/checkout-fields";
@@ -13,6 +14,7 @@ import {
   PhoneIcon,
   TruckIcon,
   UserIcon,
+  WalletIcon,
 } from "@/components/icons";
 import { Header } from "@/components/layout/header";
 import { Button } from "@/components/ui/button";
@@ -61,8 +63,12 @@ import {
 import { initiatePayment } from "@/lib/payment";
 import { IS_LIVE_API } from "@/config/env";
 import {
+  fetchLiveWallet,
+  loadAppliedCoupon,
+  lookupPostalCode,
   placeLiveOrder,
   previewLiveCheckout,
+  saveAppliedCoupon,
   syncLiveCart,
   validateLiveCoupon,
   type CheckoutPreview,
@@ -182,6 +188,17 @@ export function CheckoutPageContent() {
   const [appliedCoupon, setAppliedCoupon] = useState<string | null>(null);
   const [couponMessage, setCouponMessage] = useState<string | null>(null);
   const [couponBusy, setCouponBusy] = useState(false);
+  const [couponOk, setCouponOk] = useState(false);
+
+  // Payment method: online gateway (default) or customer wallet (live+auth).
+  const [paymentMethod, setPaymentMethod] = useState<"ONLINE" | "WALLET">("ONLINE");
+  const [walletBalance, setWalletBalance] = useState<number | null>(null);
+  const [walletLoading, setWalletLoading] = useState(true);
+
+  // Postal-code lookup autofill (soft: never blocks checkout, never fakes data).
+  const [postalResult, setPostalResult] = useState<{
+    code: string; ok: boolean; message: string;
+  } | null>(null);
 
   const liveItems = items
     .filter((item) => item.variantId)
@@ -211,6 +228,90 @@ export function CheckoutPageContent() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [liveItemsKey, selectedMethod?.id, appliedCoupon]);
 
+  useEffect(() => {
+    if (!IS_LIVE_API || !user) return;
+    let cancelled = false;
+    fetchLiveWallet()
+      .then((w) => { if (!cancelled) setWalletBalance(w.balance); })
+      .catch(() => { if (!cancelled) setWalletBalance(null); })
+      .finally(() => { if (!cancelled) setWalletLoading(false); });
+    return () => { cancelled = true; };
+  }, [user]);
+
+  // Coupon applied on the cart page carries into checkout (re-validated by
+  // the server preview + apply step before the order is created). Restored
+  // during first client render (adjust-state-during-render pattern).
+  const [couponRestored, setCouponRestored] = useState(false);
+  if (!couponRestored && typeof window !== "undefined") {
+    setCouponRestored(true);
+    if (IS_LIVE_API) {
+      const saved = loadAppliedCoupon();
+      if (saved) {
+        setCouponCode(saved);
+        setAppliedCoupon(saved);
+        setCouponOk(true);
+        setCouponMessage("کد تخفیف سبد خرید اعمال شده است.");
+      }
+    }
+  }
+
+  // Debounced postal lookup: a valid 10-digit code (Persian digits normalized)
+  // autofills province/city (and address only when empty); 404/501 and any
+  // other failure just show a manual-entry hint. Fields stay editable.
+  const postalDigits = toEnglishDigits(values.postalCode).replace(/\D/g, "");
+  useEffect(() => {
+    if (!IS_LIVE_API || postalDigits.length !== 10) return;
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      lookupPostalCode(postalDigits)
+        .then((result) => {
+          if (cancelled) return;
+          if (result.ok) {
+            setDraft((prev) => ({
+              ...prev,
+              province:
+                result.province && (IRAN_PROVINCES as readonly string[]).includes(result.province)
+                  ? result.province
+                  : prev.province,
+              city: result.city || prev.city,
+              address: prev.address ?? (values.address || result.address),
+            }));
+            setErrors((prev) => ({
+              ...prev, province: undefined, city: undefined,
+            }));
+            setPostalResult({
+              code: postalDigits, ok: true,
+              message: "نشانی بر اساس کد پستی تکمیل شد؛ در صورت نیاز آن را ویرایش کنید.",
+            });
+          } else {
+            setPostalResult({ code: postalDigits, ok: false, message: result.message });
+          }
+        })
+        .catch(() => {
+          if (!cancelled) {
+            setPostalResult({
+              code: postalDigits, ok: false,
+              message: "استعلام کد پستی انجام نشد؛ نشانی را دستی وارد کنید.",
+            });
+          }
+        });
+    }, 600);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+    // values.address is read once at lookup time on purpose.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [postalDigits]);
+
+  const postalMessage =
+    postalDigits.length !== 10
+      ? null
+      : postalResult?.code === postalDigits
+        ? postalResult.message
+        : "در حال استعلام کد پستی…";
+  const postalOk = postalResult?.code === postalDigits && postalResult.ok;
+
   const displaySubtotal = livePreview?.subtotal ?? subtotal;
   const displayShipping = livePreview?.shippingCost ?? shippingCost;
   const displayDiscount = livePreview?.discount ?? 0;
@@ -224,13 +325,23 @@ export function CheckoutPageContent() {
       const result = await validateLiveCoupon(code, displaySubtotal);
       if (result.valid) {
         setAppliedCoupon(code);
-        setCouponMessage("کد تخفیف با موفقیت اعمال شد.");
+        saveAppliedCoupon(code);
+        setCouponOk(true);
+        setCouponMessage(
+          result.freeShipping
+            ? "کد ارسال رایگان با موفقیت اعمال شد."
+            : `کد تخفیف با موفقیت اعمال شد؛ ${formatPrice(result.discount)} تومان تخفیف.`,
+        );
       } else {
         setAppliedCoupon(null);
+        saveAppliedCoupon(null);
+        setCouponOk(false);
         setCouponMessage(result.message ?? "کد تخفیف معتبر نیست.");
       }
     } catch (err) {
       setAppliedCoupon(null);
+      saveAppliedCoupon(null);
+      setCouponOk(false);
       setCouponMessage(
         err instanceof Error ? err.message : "کد تخفیف معتبر نیست.",
       );
@@ -238,6 +349,18 @@ export function CheckoutPageContent() {
       setCouponBusy(false);
     }
   };
+
+  const handleRemoveCoupon = () => {
+    setAppliedCoupon(null);
+    setCouponCode("");
+    setCouponMessage(null);
+    setCouponOk(false);
+    saveAppliedCoupon(null);
+  };
+
+  const displayTotal = displaySubtotal + displayShipping - displayDiscount;
+  const walletInsufficient =
+    walletBalance !== null && walletBalance < displayTotal;
 
   const update = (key: keyof CheckoutFormValues, value: string) => {
     setDraft((prev) => ({ ...prev, [key]: value }));
@@ -337,6 +460,18 @@ export function CheckoutPageContent() {
         setSubmitError("سبد خرید شما محصول قابل سفارشی ندارد؛ از فروشگاه دوباره انتخاب کنید.");
         return;
       }
+      if (paymentMethod === "WALLET") {
+        if (!user) {
+          setSubmitError("برای پرداخت با کیف پول ابتدا وارد حساب کاربری شوید.");
+          return;
+        }
+        if (walletBalance === null || walletBalance < displayTotal) {
+          setSubmitError(
+            "موجودی کیف پول برای پرداخت این سفارش کافی نیست؛ کیف پول را شارژ کنید یا پرداخت آنلاین را انتخاب کنید.",
+          );
+          return;
+        }
+      }
       setSubmitError(null);
       setIsPaying(true);
       try {
@@ -358,6 +493,7 @@ export function CheckoutPageContent() {
             receiverMobile: cleanMobile,
           },
           note: values.notes || undefined,
+          paymentMethod,
         });
         const snapshot: OrderSnapshot = {
           code: result.orderCode,
@@ -373,6 +509,7 @@ export function CheckoutPageContent() {
         };
         saveLastOrder(snapshot);
         saveAccountOrder(snapshot, user?.id);
+        saveAppliedCoupon(null);
         // Order created = cart converted server-side, so the local cart
         // (and header badge) must not keep showing the purchased items,
         // even if the gateway payment later fails/cancels.
@@ -567,10 +704,20 @@ export function CheckoutPageContent() {
                   </SelectField>
                   <TextField id="checkout-city" label="شهر" required autoComplete="address-level2"
                     value={values.city} onChange={(e) => update("city", e.target.value)} error={errors.city} />
-                  <TextField id="checkout-postalCode" label="کدپستی" required inputMode="numeric" dir="ltr"
-                    maxLength={10} autoComplete="postal-code" className="sm:col-span-2"
-                    value={values.postalCode} onChange={(e) => update("postalCode", e.target.value)} error={errors.postalCode}
-                    hint="کدپستی ۱۰ رقمی بدون خط تیره." />
+                  <div className="flex flex-col gap-1.5 sm:col-span-2">
+                    <TextField id="checkout-postalCode" label="کدپستی" required inputMode="numeric" dir="ltr"
+                      maxLength={10} autoComplete="postal-code"
+                      value={values.postalCode} onChange={(e) => update("postalCode", e.target.value)} error={errors.postalCode}
+                      hint="کدپستی ۱۰ رقمی بدون خط تیره؛ با وارد کردن آن، استان و شهر به‌صورت خودکار تکمیل می‌شود." />
+                    {postalMessage && (
+                      <p
+                        role="status"
+                        className={`text-[11px] font-bold ${postalOk ? "text-brand-dark" : "text-text-muted"}`}
+                      >
+                        {postalMessage}
+                      </p>
+                    )}
+                  </div>
                   <TextAreaField id="checkout-address" label="آدرس کامل" required rows={3} autoComplete="street-address"
                     className="sm:col-span-2" placeholder="خیابان، کوچه، پلاک، واحد"
                     value={values.address} onChange={(e) => update("address", e.target.value)} error={errors.address} />
@@ -714,8 +861,15 @@ export function CheckoutPageContent() {
                       <input
                         value={couponCode}
                         onChange={(e) => setCouponCode(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            e.preventDefault();
+                            void handleApplyCoupon();
+                          }
+                        }}
                         placeholder="کد تخفیف را وارد کنید"
-                        className="h-11 flex-1 rounded-xl border border-border-subtle bg-white px-3 text-sm outline-none focus:border-brand-primary"
+                        aria-label="کد تخفیف"
+                        className="h-11 min-w-0 flex-1 rounded-xl border border-border-subtle bg-white px-3 text-sm outline-none focus:border-brand-primary"
                       />
                       <Button
                         type="button"
@@ -726,32 +880,88 @@ export function CheckoutPageContent() {
                         اعمال کد
                       </Button>
                     </div>
+                    {appliedCoupon && (
+                      <button
+                        type="button"
+                        onClick={handleRemoveCoupon}
+                        className="self-start text-[11px] font-bold text-rose-text transition-colors hover:underline"
+                      >
+                        حذف کد تخفیف «{appliedCoupon}»
+                      </button>
+                    )}
                     {couponMessage && (
-                      <p className="text-xs font-bold text-brand-dark">{couponMessage}</p>
+                      <p
+                        role="status"
+                        className={`text-xs font-bold ${couponOk ? "text-brand-dark" : "text-rose-text"}`}
+                      >
+                        {couponMessage}
+                      </p>
                     )}
                   </div>
                 </SectionCard>
               )}
 
-              <SectionCard step={IS_LIVE_API ? 6 : 5} icon={<CreditCardIcon className="h-4 w-4" />} title="درگاه پرداخت آنلاین (زرین‌پال)">
-                <div role="radiogroup" aria-label="درگاه پرداخت" className="grid grid-cols-1 gap-2.5">
+              <SectionCard step={IS_LIVE_API ? 6 : 5} icon={<CreditCardIcon className="h-4 w-4" />} title="روش پرداخت">
+                <div role="radiogroup" aria-label="روش پرداخت" className="grid grid-cols-1 gap-2.5">
                   {PAYMENT_GATEWAYS.filter((g) => g.id === "zarinpal").map((gateway) => (
                     <label key={gateway.id} className={cn(OPTION_CARD, "items-center")}>
                       <input
                         type="radio"
-                        name="gateway"
+                        name="payment-method"
                         className="peer sr-only"
                         value={gateway.id}
-                        checked={gatewayId === gateway.id}
-                        onChange={() => setGatewayId(gateway.id)}
+                        checked={paymentMethod === "ONLINE" && gatewayId === gateway.id}
+                        onChange={() => {
+                          setPaymentMethod("ONLINE");
+                          setGatewayId(gateway.id);
+                        }}
                       />
                       <RadioDot />
                       <span className="flex min-w-0 flex-col gap-0.5">
-                        <span className="text-sm font-bold text-text-primary">{gateway.title}</span>
+                        <span className="text-sm font-bold text-text-primary">
+                          پرداخت آنلاین ({gateway.title})
+                        </span>
                         <span className="text-[11px] text-text-muted">{gateway.description}</span>
                       </span>
                     </label>
                   ))}
+                  {IS_LIVE_API && (
+                    <label className={cn(OPTION_CARD, "items-center")}>
+                      <input
+                        type="radio"
+                        name="payment-method"
+                        className="peer sr-only"
+                        value="wallet"
+                        disabled={!user || walletLoading || walletBalance === null || walletInsufficient}
+                        checked={paymentMethod === "WALLET"}
+                        onChange={() => setPaymentMethod("WALLET")}
+                      />
+                      <RadioDot />
+                      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                        <span className="flex items-center gap-1.5 text-sm font-bold text-text-primary">
+                          <WalletIcon className="h-4 w-4 text-brand-primary" />
+                          پرداخت با کیف پول
+                        </span>
+                        <span className="text-[11px] tabular-nums text-text-muted">
+                          {!user
+                            ? "برای پرداخت با کیف پول ابتدا وارد حساب کاربری شوید."
+                            : walletLoading
+                              ? "در حال دریافت موجودی کیف پول…"
+                              : walletBalance === null
+                                ? "موجودی کیف پول در دسترس نیست."
+                                : `موجودی کیف پول: ${formatPrice(walletBalance)} تومان`}
+                        </span>
+                        {user && walletInsufficient && (
+                          <span className="text-[11px] font-bold text-rose-text">
+                            موجودی کیف پول برای این سفارش کافی نیست.{" "}
+                            <Link href="/account/wallet" className="underline">
+                              شارژ کیف پول
+                            </Link>
+                          </span>
+                        )}
+                      </span>
+                    </label>
+                  )}
                 </div>
               </SectionCard>
 

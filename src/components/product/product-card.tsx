@@ -128,6 +128,8 @@ const SIZE_CONFIG: Record<
     expandedWidth: string;
     stepBtnSize: string;
     iconSize: string;
+    priceMinHeight: string;
+    badgeMinHeight: string;
   }
 > = {
   sm: {
@@ -144,6 +146,8 @@ const SIZE_CONFIG: Record<
     expandedWidth: "w-[68px] sm:w-[78px]",
     stepBtnSize: "h-[22px] w-[22px] sm:h-6 sm:w-6",
     iconSize: "h-3.5 w-3.5 sm:h-4 sm:w-4",
+    priceMinHeight: "min-h-[40px] sm:min-h-[44px]",
+    badgeMinHeight: "min-h-[20px]",
   },
   md: {
     cardRadius: "rounded-[24px]",
@@ -159,6 +163,8 @@ const SIZE_CONFIG: Record<
     expandedWidth: "w-[84px] sm:w-[88px]",
     stepBtnSize: "h-[26px] w-[26px]",
     iconSize: "h-[18px] w-[18px]",
+    priceMinHeight: "min-h-[48px]",
+    badgeMinHeight: "min-h-[22px]",
   },
   lg: {
     cardRadius: "rounded-[28px]",
@@ -174,6 +180,8 @@ const SIZE_CONFIG: Record<
     expandedWidth: "w-[94px]",
     stepBtnSize: "h-7 w-7",
     iconSize: "h-[19px] w-[19px]",
+    priceMinHeight: "min-h-[52px]",
+    badgeMinHeight: "min-h-[22px]",
   },
 };
 
@@ -257,6 +265,7 @@ function CartMorphAction({
           size={size === "sm" ? "xs" : "sm"}
           disabled
           fullWidth={fullWidth}
+          className={cn(styles.pillHeight, "w-full")}
         >
           {outOfStockLabel}
         </Button>
@@ -264,15 +273,18 @@ function CartMorphAction({
     }
 
     return (
-      <Button
-        variant={actionVariant}
-        size={size === "sm" ? "icon" : "icon-pill"}
-        disabled
+      <span
+        className={cn(
+          "inline-flex items-center justify-center rounded-full bg-disabled-bg text-disabled-text",
+          styles.pillHeight,
+          styles.iconCollapsedWidth,
+        )}
         aria-label={outOfStockLabel}
         title={outOfStockLabel}
+        role="img"
       >
         <CartIcon className={styles.iconSize} />
-      </Button>
+      </span>
     );
   }
 
@@ -405,7 +417,7 @@ export function ProductCard({
   price,
   originalPrice,
   discountPercent,
-  showDiscountBadge = false,
+  showDiscountBadge = true,
   currency = "تومان",
   pricePrefix,
   unit,
@@ -506,6 +518,13 @@ export function ProductCard({
     onQuantityChange?.(next);
   };
 
+  // Discount percent is always derived from compare-at vs price so a
+  // stale caller-supplied percent can never disagree with shown prices.
+  const resolvedDiscountPercent =
+    originalPrice !== undefined && originalPrice > price
+      ? Math.round(((originalPrice - price) / originalPrice) * 100)
+      : discountPercent;
+
   const resolvedBadge = !inStock
     ? { label: outOfStockLabel, variant: "neutral" as const }
     : badge;
@@ -588,10 +607,12 @@ export function ProductCard({
     ? renderActions(defaultActionNode)
     : defaultActionNode;
 
-  const badgeNodes = (resolvedBadge || secondaryBadge) && (
+  const badgeNodes = (
     <div
+      aria-hidden={!resolvedBadge && !secondaryBadge}
       className={cn(
         "flex flex-wrap items-center gap-1.5",
+        styles.badgeMinHeight,
         !isHorizontal && imageFade ? "relative z-10 -mt-5 mb-2" : "mb-2",
       )}
     >
@@ -603,7 +624,7 @@ export function ProductCard({
   return (
     <article
       className={cn(
-        "group relative flex overflow-hidden transition-shadow duration-300",
+        "group relative flex h-full w-full overflow-hidden transition-shadow duration-300",
         isHorizontal ? "flex-row items-stretch p-2.5 gap-3.5" : "flex-col",
         styles.cardRadius,
         VARIANT_CLASSES[variant],
@@ -702,17 +723,17 @@ export function ProductCard({
             )}
           </h3>
 
-          {subtitle && (
-            <p
-              className={cn(
-                "mt-1 text-text-muted leading-relaxed",
-                styles.subtitleClass,
-                subtitleLines === 1 ? "line-clamp-1" : "line-clamp-2",
-              )}
-            >
-              {subtitle}
-            </p>
-          )}
+          <p
+            aria-hidden={!subtitle}
+            className={cn(
+              "mt-1 text-text-muted leading-relaxed",
+              styles.subtitleClass,
+              subtitleLines === 1 ? "line-clamp-1" : "line-clamp-2",
+              !subtitle && "invisible",
+            )}
+          >
+            {subtitle ?? "\u00a0"}
+          </p>
 
           {footerSlot && <div className="mt-2.5">{footerSlot}</div>}
         </div>
@@ -725,16 +746,15 @@ export function ProductCard({
               ? align === "center"
                 ? "flex-col items-center"
                 : "flex-col items-stretch"
-              : // Wrap instead of shrinking the price so an expanded cart capsule
-                // drops to its own row rather than overlapping the price.
-                "flex-row flex-wrap items-center justify-between",
+              : "flex-row flex-nowrap items-end justify-between",
           )}
         >
-          <div className="shrink-0">
+          <div className="min-w-0 flex-1">
             <Price
+              className={cn("items-end", styles.priceMinHeight)}
               amount={price}
               originalPrice={originalPrice}
-              discountPercent={discountPercent}
+              discountPercent={resolvedDiscountPercent}
               showDiscountBadge={showDiscountBadge}
               currency={currency}
               prefix={pricePrefix}
@@ -747,8 +767,18 @@ export function ProductCard({
           {resolvedAction && (
             <div
               className={cn(
-                "shrink-0",
-                actionPlacement === "below" ? "w-full" : "ms-auto",
+                "flex shrink-0 items-end justify-end",
+                actionPlacement === "below"
+                  ? "w-full"
+                  : cn(
+                      "ms-auto",
+                      // Reserve the widest morph state up front: the
+                      // quantity capsule is wider than the icon button,
+                      // and without this slot it wrapped below the price.
+                      actionMode === "button"
+                        ? styles.buttonCollapsedWidth
+                        : styles.expandedWidth,
+                    ),
               )}
             >
               {resolvedAction}

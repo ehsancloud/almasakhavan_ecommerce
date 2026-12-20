@@ -248,6 +248,10 @@ export function catalogToHomeItem(product: CatalogProduct): HomeProductItem {
     variantId: product.variants?.find((v) => v.weight === baseWeight)?.id,
     sku: product.variants?.find((v) => v.weight === baseWeight)?.sku,
     maxStock: product.variants?.find((v) => v.weight === baseWeight)?.stock,
+    inStock:
+      product.variants && product.variants.length > 0
+        ? product.variants.some((v) => v.stock > 0)
+        : undefined,
   };
 }
 
@@ -531,7 +535,7 @@ export async function previewLiveCheckout(input: {
 export async function validateLiveCoupon(
   code: string,
   subtotal: number,
-): Promise<{ valid: boolean; discount: number; message?: string }> {
+): Promise<{ valid: boolean; discount: number; freeShipping: boolean; message?: string }> {
   const res = await apiRequest<Json>("/api/v1/discounts/validate", {
     method: "POST",
     body: { code, subtotal },
@@ -539,6 +543,7 @@ export async function validateLiveCoupon(
   return {
     valid: res.valid !== false,
     discount: num(res.discount ?? res.discountAmount ?? res.amount),
+    freeShipping: res.freeShipping === true,
     message: str(res.message) || undefined,
   };
 }
@@ -548,6 +553,7 @@ export interface LiveOrderResult {
   total: number;
   redirectUrl: string | null;
   authority?: string;
+  walletBalance?: number;
 }
 
 export async function placeLiveOrder(input: {
@@ -558,6 +564,8 @@ export async function placeLiveOrder(input: {
    * instead of silently charging a different amount.
    */
   expectedTotal?: number;
+  /** ONLINE = gateway redirect; WALLET = debit customer wallet, no redirect. */
+  paymentMethod?: "ONLINE" | "WALLET";
   address: {
     province: string;
     city: string;
@@ -579,6 +587,7 @@ export async function placeLiveOrder(input: {
     total: num(res.total, num((res.order as Json)?.total)),
     redirectUrl: str(payment.redirectUrl) || null,
     authority: str(payment.authority) || undefined,
+    walletBalance: res.wallet ? num((res.wallet as Json).balance) : undefined,
   };
 }
 
@@ -612,5 +621,118 @@ export async function clearLiveCart(): Promise<void> {
   } catch {
     // Order creation already converted the cart server-side; a failed
     // clear must never block the payment return flow.
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Wallet                                                              */
+/* ------------------------------------------------------------------ */
+
+export interface WalletTransaction {
+  id: string;
+  type: "DEPOSIT" | "PAYMENT" | "REFUND" | "ADJUSTMENT" | string;
+  status: "PENDING" | "COMPLETED" | "FAILED" | string;
+  /** Signed Toman: + credit, - debit. */
+  amount: number;
+  balanceAfter: number;
+  description?: string | null;
+  createdAt: string;
+}
+
+export interface LiveWallet {
+  balance: number;
+  transactions: WalletTransaction[];
+}
+
+export async function fetchLiveWallet(): Promise<LiveWallet> {
+  const res = await apiRequest<Json>("/api/v1/account/wallet");
+  return {
+    balance: num(res.balance),
+    transactions: asArray(res.transactions).map((t) => ({
+      id: str(t.id),
+      type: str(t.type),
+      status: str(t.status),
+      amount: num(t.amount),
+      balanceAfter: num(t.balanceAfter),
+      description: str(t.description) || null,
+      createdAt: str(t.createdAt),
+    })),
+  };
+}
+
+export async function startLiveWalletDeposit(
+  amount: number,
+): Promise<{ redirectUrl: string | null; amount: number }> {
+  const res = await apiRequest<Json>("/api/v1/account/wallet/deposit", {
+    method: "POST",
+    body: { amount },
+    idempotencyKey: crypto.randomUUID(),
+  });
+  return { redirectUrl: str(res.redirectUrl) || null, amount: num(res.amount, amount) };
+}
+
+/* ------------------------------------------------------------------ */
+/* Postal code lookup (checkout autofill; never blocks checkout)       */
+/* ------------------------------------------------------------------ */
+
+export type PostalLookupResult =
+  | { ok: true; province: string; city: string; address?: string }
+  | { ok: false; status: number; message: string };
+
+/**
+ * GET /api/v1/postal/:code — 200 {province,city,address?}, 404/400 invalid or
+ * not found, 501 provider not configured. Every failure is a soft result so
+ * checkout can fall back to manual entry; no data is ever fabricated.
+ */
+export async function lookupPostalCode(code: string): Promise<PostalLookupResult> {
+  try {
+    const res = await apiRequest<Json>(`/api/v1/postal/${encodeURIComponent(code)}`);
+    const province = str(res.province);
+    const city = str(res.city);
+    if (!province && !city) {
+      return { ok: false, status: 404, message: "کد پستی یافت نشد؛ نشانی را دستی وارد کنید." };
+    }
+    return { ok: true, province, city, address: str(res.address) || undefined };
+  } catch (err) {
+    const status =
+      err && typeof err === "object" && "status" in err
+        ? num((err as { status: unknown }).status)
+        : 0;
+    if (status === 501) {
+      return {
+        ok: false, status,
+        message: "استعلام کد پستی در حال حاضر فعال نیست؛ نشانی را دستی وارد کنید.",
+      };
+    }
+    if (status === 404 || status === 400) {
+      return { ok: false, status, message: "کد پستی یافت نشد؛ نشانی را دستی وارد کنید." };
+    }
+    return {
+      ok: false, status,
+      message: "استعلام کد پستی انجام نشد؛ نشانی را دستی وارد کنید.",
+    };
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Applied coupon handoff cart -> checkout (session-scoped)            */
+/* ------------------------------------------------------------------ */
+
+const COUPON_STORAGE_KEY = "almas_applied_coupon";
+
+export function saveAppliedCoupon(code: string | null): void {
+  try {
+    if (code) window.sessionStorage.setItem(COUPON_STORAGE_KEY, code);
+    else window.sessionStorage.removeItem(COUPON_STORAGE_KEY);
+  } catch {
+    // Storage unavailable; checkout simply starts without a coupon.
+  }
+}
+
+export function loadAppliedCoupon(): string | null {
+  try {
+    return window.sessionStorage.getItem(COUPON_STORAGE_KEY);
+  } catch {
+    return null;
   }
 }

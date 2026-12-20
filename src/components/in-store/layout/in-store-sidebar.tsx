@@ -4,6 +4,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
+  ArrowLeftIcon,
   BarChartIcon,
   BoxIcon,
   CloseIcon,
@@ -130,7 +131,7 @@ export function InStoreSidebar({
       {/* Navigation menu */}
       <nav
         aria-label="منوی پنل مدیریت حضوری"
-        className="relative z-10 flex-1 overflow-y-auto px-3 pb-4"
+        className="panel-scroll relative z-10 min-h-0 flex-1 overflow-y-auto px-3 pb-4"
       >
         <ul className="flex flex-col gap-1">
           {navItems.map((item) => {
@@ -177,8 +178,21 @@ export function InStoreSidebar({
         </ul>
       </nav>
 
+      {/* Cross-link back to the main admin dashboard */}
+      <div className="relative z-10 border-t border-white/12 p-3.5 pb-0">
+        <Link
+          href="/admin"
+          onClick={onNavigate}
+          className="flex min-h-11 w-full items-center justify-center gap-2 rounded-2xl bg-brand-light px-3.5 py-2.5 text-xs font-bold text-brand-dark transition-colors hover:bg-white"
+        >
+          <GridIcon className="h-4 w-4" />
+          پنل مدیریت اصلی
+          <ArrowLeftIcon className="h-3.5 w-3.5 opacity-70" />
+        </Link>
+      </div>
+
       {/* Bottom logout button */}
-      <div className="relative z-10 border-t border-white/12 p-3.5">
+      <div className="relative z-10 p-3.5">
         <button
           type="button"
           onClick={onLogout}

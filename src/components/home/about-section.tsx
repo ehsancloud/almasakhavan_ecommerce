@@ -64,7 +64,7 @@ export function AboutSection({
         </h2>
 
         {/* Right Column (RTL Start on desktop, below image on mobile): Content & Value Pillars */}
-        <div className="order-2 flex flex-col items-start text-start lg:order-1 lg:col-span-6 lg:items-center lg:text-center">
+        <div className="order-2 flex flex-col items-start text-start lg:order-1 lg:col-span-6 lg:self-center lg:items-center lg:text-center">
           <div className="hidden lg:flex items-center gap-3.5">
             <span
               aria-hidden="true"
@@ -119,14 +119,14 @@ export function AboutSection({
         </div>
 
         {/* Left Column (RTL End on desktop, above copy on mobile): Organic Rice Image */}
-        <div className="order-1 flex justify-center lg:order-2 lg:col-span-6">
+        <div className="order-1 flex items-center justify-center lg:order-2 lg:col-span-6 lg:self-center">
           <Image
             src={imageSrc}
             alt={`${title} - ${subtitle}`}
             width={1024}
             height={1024}
             sizes="(max-width: 1024px) 90vw, 500px"
-            className="h-auto w-full max-w-[360px] sm:max-w-[440px] lg:max-w-[500px] object-contain"
+            className="h-auto w-full max-w-[360px] sm:max-w-[440px] lg:max-w-[460px] object-contain"
           />
         </div>
       </div>

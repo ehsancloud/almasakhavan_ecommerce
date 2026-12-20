@@ -243,7 +243,7 @@ export function AdminTopbar({ user, onOpenMenu }: AdminTopbarProps) {
                     بخش مجازی مطابق «{query.trim()}» یافت نشد.
                   </p>
                 ) : (
-                  <ul className="max-h-72 overflow-y-auto">
+                  <ul className="panel-scroll panel-scroll-light max-h-72 overflow-y-auto">
                     {searchResults.map((section, index) => (
                       <li key={section.id}>
                         <button
@@ -367,7 +367,7 @@ export function AdminTopbar({ user, onOpenMenu }: AdminTopbarProps) {
                     اعلان جدیدی وجود ندارد.
                   </p>
                 ) : (
-                  <ul className="max-h-80 divide-y divide-border-subtle overflow-y-auto">
+                  <ul className="panel-scroll panel-scroll-light max-h-80 divide-y divide-border-subtle overflow-y-auto">
                     {roleNotifications.map((item) => {
                       const isUnread = !item.read && !readIds.includes(item.id);
                       return (

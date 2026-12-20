@@ -56,8 +56,11 @@ export function CategoryProductsSection({
   onQuantityChange,
   className,
 }: CategoryProductsSectionProps) {
-  const resolvedProducts =
-    products ?? getHomeProductsByCategory(activeCategory);
+  const resolvedProducts = [
+    ...(products ?? getHomeProductsByCategory(activeCategory)),
+  ].sort(
+    (a, b) => Number(a.inStock === false) - Number(b.inStock === false),
+  );
   const action = getHomeCategoryAction(activeCategory);
 
   return (
@@ -101,6 +104,7 @@ export function CategoryProductsSection({
                 imageWrapperClassName="bg-[#EEF3E4]"
                 href={product.href}
                 badge={product.badge}
+            inStock={product.inStock ?? true}
                 quantity={quantities?.[product.id]}
                 onQuantityChange={
                   onQuantityChange

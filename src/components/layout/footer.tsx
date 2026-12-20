@@ -214,24 +214,6 @@ export function Footer({
             >
               <ShieldCheckIcon className="h-6 w-6" />
             </div>
-            <div
-              title="نشان ملی ثبت"
-              className="flex h-11 w-11 items-center justify-center rounded-xl bg-white/95 p-1.5 shadow-xs"
-            >
-              <Image
-                src="/Logo.png"
-                alt="نشان الماس اخوان"
-                width={32}
-                height={32}
-                className="h-7 w-7 object-contain"
-              />
-            </div>
-            <div
-              title="پرداخت امن بانکی"
-              className="flex h-11 px-3 items-center justify-center rounded-xl bg-white/95 text-[11px] font-bold text-brand-dark shadow-xs"
-            >
-              پرداخت امن
-            </div>
           </div>
         </div>
       </div>

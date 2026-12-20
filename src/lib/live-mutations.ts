@@ -300,7 +300,11 @@ export function mapBackendCategory(raw: Json): AdminCategory {
     name: str(raw.name),
     slug: str(raw.slug),
     parentId: null,
-    productCount: num(raw.productCount ?? (raw._count as Json)?.products),
+    productCount: num(
+      raw.productCount ??
+        raw.productCounts ??
+        (raw._count as Json)?.products,
+    ),
     status: str(raw.status, "ACTIVE") === "ACTIVE" ? "active" : "inactive",
     description: str(raw.description),
     createdAt: str(raw.createdAt, new Date().toISOString()),
@@ -318,9 +322,39 @@ export async function fetchLiveAdminCategories(): Promise<AdminCategory[]> {
   const missingCount = rows.some(
     (row) =>
       row.productCount === undefined &&
+      row.productCounts === undefined &&
       (row._count as Json | undefined)?.products === undefined,
   );
   if (missingCount) {
+    // The admin categories endpoint omits counts; the public categories
+    // endpoint reports productCount per category — use it as the source
+    // of truth instead of showing 0/sample counts in the admin list.
+    try {
+      const publicRes = await apiRequest<unknown>("/api/v1/categories", {
+        query: { limit: 100 },
+      });
+      const counts = new Map<string, number>();
+      for (const row of asArray(publicRes)) {
+        const count = num(
+          row.productCount ??
+            row.productCounts ??
+            (row._count as Json | undefined)?.products,
+        );
+        const slug = str(row.slug);
+        const id = str(row.id);
+        if (slug) counts.set(slug, count);
+        if (id) counts.set(id, count);
+      }
+      if (counts.size > 0) {
+        for (const category of categories) {
+          category.productCount =
+            counts.get(category.slug) ?? counts.get(category.id) ?? 0;
+        }
+        return categories;
+      }
+    } catch {
+      // Fall through to deriving counts from the product list.
+    }
     try {
       const productsRes = await apiRequest<unknown>("/api/v1/products", {
         query: { limit: 100 },

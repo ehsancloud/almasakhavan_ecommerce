@@ -13,7 +13,10 @@ import { Header } from "@/components/layout/header";
 import { ProductCard } from "@/components/product/product-card";
 import { PriceRangeSlider } from "@/components/products/price-range-slider";
 import { ProductsBanner } from "@/components/products/products-banner";
-import { QuickBuySidebar } from "@/components/products/quick-buy-sidebar";
+import {
+  QuickBuySidebar,
+  type GuideSelection,
+} from "@/components/products/quick-buy-sidebar";
 import { Breadcrumb } from "@/components/ui/breadcrumb";
 import { Button } from "@/components/ui/button";
 import {
@@ -50,6 +53,14 @@ import { fetchLiveProducts } from "@/lib/live-api";
 function isValidCategory(value: string | null): value is ProductCategory {
   return isProductCategory(value);
 }
+
+const RICE_CATEGORIES: ProductCategory[] = [
+  "tarom",
+  "hashemi",
+  "sadri",
+  "fajr",
+  "smoked",
+];
 
 interface FilterCheckboxProps {
   label: string;
@@ -277,8 +288,26 @@ function ProductsCatalogContent({
         break;
     }
 
+    // Out-of-stock products always sink below in-stock ones; the chosen
+    // sort remains the order inside each group (Array.sort is stable).
+    const stockRank = (product: CatalogProduct) => {
+      if (product.variants && product.variants.length > 0) {
+        return product.variants.some((v) => v.stock > 0) ? 0 : 1;
+      }
+      const live = adminProducts.find(
+        (a) => a.slug === product.id || a.id === product.id,
+      );
+      if (!live || !live.manageStock) return 0;
+      const activeVars = getActiveVariants(live);
+      return activeVars.length === 0 || activeVars.some((v) => v.stock > 0)
+        ? 0
+        : 1;
+    };
+    sorted.sort((a, b) => stockRank(a) - stockRank(b));
+
     return sorted;
   }, [
+    adminProducts,
     allCatalogProducts,
     selectedCategories,
     selectedQualities,
@@ -325,10 +354,45 @@ function ProductsCatalogContent({
     );
   };
 
-  const handleOpenFiltersFromGuide = () => {
-    setDesktopFiltersOpen(true);
-    setMobileFiltersOpen(true);
-    filterAnchorRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  const handleGuideSelect = (selection: GuideSelection) => {
+    switch (selection.step) {
+      case "type":
+        setSelectedCategories(
+          selection.value === "rice"
+            ? RICE_CATEGORIES
+            : selection.value === "all"
+              ? []
+              : [selection.value as ProductCategory],
+        );
+        break;
+      case "quality":
+        setSelectedQualities(
+          selection.value === "all"
+            ? []
+            : [selection.value as RiceQuality],
+        );
+        break;
+      case "weight":
+        setSelectedWeights(
+          selection.value === "all" ? [] : [Number(selection.value)],
+        );
+        break;
+      case "budget":
+        setPriceRange(
+          selection.value === "economy"
+            ? [PRICE_MIN, 350000]
+            : selection.value === "mid"
+              ? [350000, 550000]
+              : selection.value === "premium"
+                ? [550000, PRICE_MAX]
+                : [PRICE_MIN, PRICE_MAX],
+        );
+        break;
+    }
+    gridAnchorRef.current?.scrollIntoView({
+      behavior: "smooth",
+      block: "start",
+    });
   };
 
   const handleApplyFilters = () => {
@@ -675,10 +739,12 @@ function ProductsCatalogContent({
                     );
                     const activeVars = live ? getActiveVariants(live) : [];
                     const anyInStock =
-                      !live ||
-                      !live.manageStock ||
-                      activeVars.length === 0 ||
-                      activeVars.some((v) => v.stock > 0);
+                      product.variants && product.variants.length > 0
+                        ? product.variants.some((v) => v.stock > 0)
+                        : !live ||
+                          !live.manageStock ||
+                          activeVars.length === 0 ||
+                          activeVars.some((v) => v.stock > 0);
                     return (
                       <ProductCard
                         key={product.id}
@@ -749,7 +815,7 @@ function ProductsCatalogContent({
           {/* Left Sidebar (Quick-Buy Guide) */}
           <QuickBuySidebar
             recommendedProduct={recommendedProduct}
-            onGuideClick={handleOpenFiltersFromGuide}
+            onGuideSelect={handleGuideSelect}
             className="lg:sticky lg:top-24"
           />
         </div>

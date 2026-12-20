@@ -108,7 +108,7 @@ export function AdminSidebar({
       {/* Navigation menu */}
       <nav
         aria-label="منوی اصلی پنل مدیریت"
-        className="relative z-10 flex-1 overflow-y-auto px-3 pb-4"
+        className="panel-scroll relative z-10 min-h-0 flex-1 overflow-y-auto px-3 pb-4"
       >
         <ul className="flex flex-col gap-1">
           {navItems.map((item) => {

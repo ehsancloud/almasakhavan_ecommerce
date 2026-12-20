@@ -62,9 +62,11 @@ export function Price({
   const hasOriginalPrice =
     originalPrice !== undefined && originalPrice > amount;
 
-  const resolvedDiscount =
-    discountPercent ??
-    (hasOriginalPrice ? calculateDiscountPercent(amount, originalPrice) : null);
+  // Compare-at vs price is authoritative; a passed percent is only a
+  // fallback for prices shown without an original price.
+  const resolvedDiscount = hasOriginalPrice
+    ? calculateDiscountPercent(amount, originalPrice)
+    : (discountPercent ?? null);
 
   const shouldShowDiscount =
     showDiscountBadge && resolvedDiscount !== null && resolvedDiscount > 0;
@@ -129,7 +131,7 @@ export function Price({
       </div>
 
       {shouldShowDiscount && (
-        <Badge variant="discount" size="xs" className="px-2.5 py-1 shrink-0">
+        <Badge variant="discount" size="xs" className="px-2.5 py-1 shrink-0 tabular-nums">
           {persianDigits
             ? `${toPersianDigits(resolvedDiscount)}٪`
             : `${resolvedDiscount}%`}

@@ -23,6 +23,8 @@ export interface HomeProductItem {
   variantId?: string;
   sku?: string;
   maxStock?: number;
+  /** False only when stock data says every variant is out of stock. */
+  inStock?: boolean;
 }
 
 export const BEST_SELLER_PRODUCTS: HomeProductItem[] = [

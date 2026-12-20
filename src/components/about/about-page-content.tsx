@@ -266,7 +266,7 @@ export function AboutPageContent() {
                 </div>
               </div>
 
-              <div className="relative lg:col-span-5">
+              <div className="relative lg:col-span-5 lg:self-center">
                 <div className="relative aspect-[4/3] w-full overflow-hidden rounded-[26px] border border-white/15 shadow-[0_30px_70px_-20px_rgba(0,0,0,0.65)] sm:rounded-[30px]">
                   <Image
                     src={hero.image}
@@ -309,8 +309,8 @@ export function AboutPageContent() {
           className="mx-auto w-full max-w-7xl px-4 py-14 sm:px-6 sm:py-20 lg:px-10"
         >
           <div className="grid grid-cols-1 items-center gap-8 lg:grid-cols-12 lg:gap-14">
-            <Reveal className="lg:col-span-5" delay={0}>
-              <div className="relative aspect-[4/5] w-full overflow-hidden rounded-[26px] border border-border-subtle bg-surface-light shadow-card sm:rounded-[30px]">
+            <Reveal className="lg:col-span-5 lg:self-center" delay={0}>
+              <div className="relative mx-auto aspect-[4/5] w-full max-w-[460px] overflow-hidden rounded-[26px] border border-border-subtle bg-surface-light shadow-card sm:rounded-[30px] lg:max-h-[560px]">
                 <Image
                   src={story.image}
                   alt={story.imageAlt}

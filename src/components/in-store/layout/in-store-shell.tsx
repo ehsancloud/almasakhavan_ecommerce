@@ -68,7 +68,7 @@ export function InStoreShell({ children }: InStoreShellProps) {
 
   return (
     <ToastProvider>
-      <div className="flex min-h-dvh w-full bg-background">
+      <div className="flex min-h-dvh w-full overflow-x-clip bg-background">
         {/* Desktop sticky right-hand sidebar */}
         <aside className="hidden w-[268px] shrink-0 lg:sticky lg:top-0 lg:block lg:h-dvh print:hidden">
           <InStoreSidebar role={user.role} onLogout={handleLogout} />
@@ -76,7 +76,7 @@ export function InStoreShell({ children }: InStoreShellProps) {
 
         {/* Main content area (no top header bar!) */}
         <div className="flex min-w-0 flex-1 flex-col">
-          <main className="mx-auto w-full max-w-[1440px] flex-1 px-4 py-4 sm:px-6 sm:py-6 lg:px-8 print:max-w-none print:p-0">
+          <main className="mx-auto w-full min-w-0 max-w-[1440px] flex-1 overflow-x-clip px-4 py-4 sm:px-6 sm:py-6 lg:px-8 print:max-w-none print:p-0">
             {/* Compact mobile/tablet drawer trigger */}
             <div className="mb-4 flex items-center justify-between rounded-2xl border border-border-subtle bg-surface-card px-3.5 py-2 shadow-card lg:hidden print:hidden">
               <span className="text-xs font-bold text-brand-dark">

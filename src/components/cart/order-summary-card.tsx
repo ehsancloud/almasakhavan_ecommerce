@@ -8,6 +8,8 @@ export interface OrderSummaryCardProps {
   itemCount: number;
   /** Shipping cost for the default method; null = calculated at checkout. */
   shippingCost?: number | null;
+  /** Coupon discount (Toman) already validated by the server. */
+  discount?: number;
   shippingLabel?: string;
   checkoutHref?: string;
   className?: string;
@@ -20,6 +22,7 @@ export function OrderSummaryCard({
   subtotal,
   itemCount,
   shippingCost = null,
+  discount = 0,
   shippingLabel,
   checkoutHref = "/checkout",
   className,
@@ -32,7 +35,7 @@ export function OrderSummaryCard({
       : shippingCost === 0
         ? "رایگان"
         : `${formatPrice(shippingCost)} تومان`);
-  const payable = subtotal + (shippingCost ?? 0);
+  const payable = Math.max(0, subtotal - discount + (shippingCost ?? 0));
 
   return (
     <aside
@@ -63,6 +66,15 @@ export function OrderSummaryCard({
               {formatPrice(subtotal)} تومان
             </span>
           </div>
+
+          {discount > 0 && (
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-text-muted">تخفیف کد تخفیف</span>
+              <span className="font-bold text-brand-primary tabular-nums">
+                −{formatPrice(discount)} تومان
+              </span>
+            </div>
+          )}
 
           <div className="flex items-center justify-between gap-2">
             <span className="text-text-muted">هزینه ارسال</span>
