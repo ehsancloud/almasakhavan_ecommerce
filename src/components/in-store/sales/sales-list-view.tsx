@@ -28,6 +28,7 @@ import type { InStoreInvoice } from "@/lib/in-store/types";
 const SALE_STATUS_OPTIONS = [
   { value: "settled", label: "تسویه شده" },
   { value: "pending", label: "در انتظار" },
+  { value: "cancelled", label: "لغو شده" },
 ];
 
 /**
@@ -54,14 +55,14 @@ export function InStoreSalesListView() {
         icon: <ReceiptIcon className="h-4.5 w-4.5" />,
       },
       {
-        title: "تسویه شده",
+        title: "تسویه شده (کل)",
         value: counts.settledCount,
         unit: "فاکتور",
         variant: "purple",
         icon: <CheckIcon className="h-4.5 w-4.5" />,
       },
       {
-        title: "مانده قابل دریافت",
+        title: "مانده قابل دریافت (کل)",
         value: counts.receivableBalance,
         unit: "تومان",
         variant: "amber",
@@ -136,7 +137,7 @@ export function InStoreSalesListView() {
   return (
     <InStoreListPage<InStoreInvoice>
       title="فروش حضوری"
-      subtitle="فاکتورهای ثبت‌شده فروشگاه و وضعیت تسویه"
+      subtitle="فاکتورهای سرور و وضعیت تسویه؛ آمار بالا فاکتورهای لغوشده را حساب نمی‌کند (فروش/تعداد امروز، تسویه و مانده کل)"
       primaryAction={
         <Button
           href="/in-store/sales/new"

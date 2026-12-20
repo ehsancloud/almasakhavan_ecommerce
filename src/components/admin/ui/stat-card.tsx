@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { TrendingDownIcon, TrendingUpIcon } from "@/components/icons";
 import { formatAdminNumber, formatPercent } from "@/lib/admin/format";
 import { cn } from "@/lib/cn";
+import { IS_LIVE_API } from "@/config/env";
 
 export type AdminStatTone = "primary" | "dark" | "info" | "warning" | "rose";
 
@@ -99,7 +100,10 @@ export function AdminStatCard({
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <p className="truncate text-xs font-bold text-text-muted">{title}</p>
-          <p className="mt-2 flex flex-wrap items-baseline gap-1.5 text-2xl font-bold leading-none tabular-nums text-brand-dark sm:text-[26px]">
+          {/* proportional-nums, not tabular: Modam's tnum centres the small
+              Persian-zero glyph (۰) in a wide advance, so KPI zeros looked
+              like a tiny dot. Same fix in InStoreStatCard + POS total. */}
+          <p className="mt-2 flex flex-wrap items-baseline gap-1.5 text-2xl font-bold leading-none proportional-nums text-brand-dark sm:text-[26px]">
             <span>{formattedValue}</span>
             {unit && (
               <span className="text-[11px] font-normal text-text-muted">{unit}</span>
@@ -117,6 +121,9 @@ export function AdminStatCard({
         </span>
       </div>
 
+      {/* Growth/progress figures are sample data — hidden against the live API */}
+      {!IS_LIVE_API && (
+        <>
       <div className="flex items-center gap-1.5 text-[11px] font-bold">
         {isNegative ? (
           <TrendingDownIcon className="h-3.5 w-3.5 shrink-0 text-rose-text" />
@@ -154,6 +161,8 @@ export function AdminStatCard({
           style={{ width: `${clampedProgress}%` }}
         />
       </div>
+        </>
+      )}
     </article>
   );
 }

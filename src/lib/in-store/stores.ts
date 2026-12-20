@@ -1,5 +1,6 @@
 "use client";
 
+import { IS_LIVE_API } from "@/config/env";
 import { SITE_CONTACT } from "@/data/site";
 import { usePersistedSetting } from "@/lib/admin/settings-store";
 import {
@@ -169,7 +170,46 @@ export interface InStoreReportSummary {
   status: "ready";
 }
 
+/* Live-mode helpers: Tehran calendar day/month keys for "today"/"this month". */
+const tehranDayFormatter = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Asia/Tehran",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
+
+function tehranDayKey(value: string | Date): string {
+  const date = value instanceof Date ? value : new Date(value);
+  return Number.isNaN(date.getTime()) ? "" : tehranDayFormatter.format(date);
+}
+
+function isTodayTehran(iso: string): boolean {
+  return tehranDayKey(iso) === tehranDayKey(new Date());
+}
+
+function isThisMonthTehran(iso: string): boolean {
+  const key = tehranDayKey(iso);
+  return key !== "" && key.slice(0, 7) === tehranDayKey(new Date()).slice(0, 7);
+}
+
 export function getInStoreSalesStats(invoices: readonly InStoreInvoice[]) {
+  if (IS_LIVE_API) {
+    const active = invoices.filter((i) => i.status !== "cancelled");
+    const today = active.filter((i) => isTodayTehran(i.date));
+    return {
+      todaySalesAmount: today.reduce((sum, i) => sum + i.total, 0),
+      todayInvoiceCount: today.length,
+      settledCount: active.filter((i) => i.status === "settled").length,
+      // Receivable = unsettled remainder, not full pending totals
+      // (partially-settled invoices only owe the balance).
+      receivableBalance: active
+        .filter((i) => i.status === "pending")
+        .reduce(
+          (sum, i) => sum + Math.max(0, i.total - (i.paidAmount ?? 0)),
+          0,
+        ),
+    };
+  }
   const baseCount = INITIAL_IN_STORE_INVOICES.length;
   const baseSettled = INITIAL_IN_STORE_INVOICES.filter((i) => i.status === "settled").length;
   const basePendingSum = INITIAL_IN_STORE_INVOICES.filter((i) => i.status === "pending").reduce(
@@ -205,6 +245,18 @@ export function getInStoreSalesStats(invoices: readonly InStoreInvoice[]) {
 }
 
 export function getInStoreCustomerStats(customers: readonly InStoreCustomer[]) {
+  if (IS_LIVE_API) {
+    return {
+      activeCount: customers.filter((c) => c.status === "active").length,
+      newThisMonth: customers.filter((c) => isThisMonthTehran(c.createdAt))
+        .length,
+      // Repeat-buyer count is not derivable from the party list alone.
+      repeatCustomers: 0,
+      totalDebtBalance: customers
+        .filter((c) => c.balanceType === "debtor")
+        .reduce((sum, c) => sum + c.balance, 0),
+    };
+  }
   const baseActive = INITIAL_IN_STORE_CUSTOMERS.filter((c) => c.status === "active").length;
   const baseDebt = INITIAL_IN_STORE_CUSTOMERS.filter((c) => c.balanceType === "debtor").reduce(
     (sum, c) => sum + c.balance,
@@ -237,6 +289,22 @@ export function getInStorePurchaseStats(
   purchases: readonly WholesalePurchase[],
   suppliers: readonly Supplier[],
 ) {
+  if (IS_LIVE_API) {
+    const active = purchases.filter((p) => p.status !== "cancelled");
+    return {
+      monthlyAmount: active
+        .filter((p) => isThisMonthTehran(p.date))
+        .reduce((sum, p) => sum + p.total, 0),
+      purchaseCount: active.length,
+      supplierCount: suppliers.length,
+      payableBalance: active
+        .filter((p) => p.status === "pending")
+        .reduce(
+          (sum, p) => sum + Math.max(0, p.total - (p.paidAmount ?? 0)),
+          0,
+        ),
+    };
+  }
   const baseTotal = INITIAL_WHOLESALE_PURCHASES.reduce((sum, p) => sum + p.total, 0);
   const basePending = INITIAL_WHOLESALE_PURCHASES.filter((p) => p.status === "pending").reduce(
     (sum, p) => sum + p.total,
@@ -270,6 +338,18 @@ export function getInStorePurchaseStats(
 }
 
 export function getInStoreCheckStats(checks: readonly InStoreCheck[]) {
+  if (IS_LIVE_API) {
+    return {
+      pendingCount: checks.filter((c) => c.status === "pending").length,
+      receivableAmount: checks
+        .filter((c) => c.type === "receivable")
+        .reduce((sum, c) => sum + c.amount, 0),
+      cashedCount: checks.filter((c) => c.status === "cashed").length,
+      dueThisWeekCount: checks.filter((c) =>
+        isCheckDueSoon(c.status, c.dueDate),
+      ).length,
+    };
+  }
   const basePending = INITIAL_IN_STORE_CHECKS.filter((c) => c.status === "pending").length;
   const baseCashed = INITIAL_IN_STORE_CHECKS.filter((c) => c.status === "cashed").length;
   const baseReceivable = INITIAL_IN_STORE_CHECKS.filter((c) => c.type === "receivable").reduce(
@@ -313,6 +393,27 @@ export function getInStorePaymentStats(
   payments: readonly InStorePayment[],
   customers: readonly InStoreCustomer[],
 ) {
+  if (IS_LIVE_API) {
+    const recorded = payments.filter((p) => p.status === "recorded");
+    return {
+      todayTotal: recorded
+        .filter((p) => isTodayTehran(p.date))
+        .reduce((sum, p) => sum + p.amount, 0),
+      monthlyReceived: recorded
+        .filter(
+          (p) =>
+            p.direction === "receive_from_customer" &&
+            isThisMonthTehran(p.date),
+        )
+        .reduce((sum, p) => sum + p.amount, 0),
+      paidToSuppliers: recorded
+        .filter((p) => p.direction === "pay_to_supplier")
+        .reduce((sum, p) => sum + p.amount, 0),
+      customerBalance: customers
+        .filter((c) => c.balanceType === "debtor")
+        .reduce((sum, c) => sum + c.balance, 0),
+    };
+  }
   const sumBy = (list: readonly InStorePayment[], dir?: PaymentDirection) =>
     list
       .filter((p) => (dir ? p.direction === dir : true))
@@ -391,16 +492,25 @@ export function getInStoreReportStats(
   customers: readonly InStoreCustomer[],
   range: InStoreDateRangeKey = "all",
 ) {
-  const filteredInvoices = invoices.filter((inv) =>
-    matchesDateRange(inv.date, range),
+  const filteredInvoices = invoices.filter(
+    (inv) => inv.status !== "cancelled" && matchesDateRange(inv.date, range),
   );
   const totalSales = filteredInvoices.reduce((sum, i) => sum + i.total, 0);
   const invoiceCount = filteredInvoices.length;
   const averageSale =
     invoiceCount > 0 ? Math.round(totalSales / invoiceCount) : 0;
-  const receivableBalance = customers
-    .filter((c) => c.balanceType === "debtor")
-    .reduce((sum, c) => sum + c.balance, 0);
+  // Same receivable definition as the sales list: unsettled invoice
+  // remainders (customer debtor balance can include opening balances).
+  const receivableBalance = IS_LIVE_API
+    ? invoices
+        .filter((i) => i.status === "pending")
+        .reduce(
+          (sum, i) => sum + Math.max(0, i.total - (i.paidAmount ?? 0)),
+          0,
+        )
+    : customers
+        .filter((c) => c.balanceType === "debtor")
+        .reduce((sum, c) => sum + c.balance, 0);
 
   return { totalSales, invoiceCount, averageSale, receivableBalance };
 }
@@ -421,17 +531,17 @@ export function buildInStoreReportSummaries(data: {
   const computedIso = data.computedAtIso ?? new Date().toISOString();
   const computedLabel = formatJalaliDateTime(computedIso);
 
-  const filteredInvoices = data.invoices.filter((i) =>
-    matchesDateRange(i.date, range),
+  const filteredInvoices = data.invoices.filter(
+    (i) => i.status !== "cancelled" && matchesDateRange(i.date, range),
   );
-  const filteredPurchases = data.purchases.filter((p) =>
-    matchesDateRange(p.date, range),
+  const filteredPurchases = data.purchases.filter(
+    (p) => p.status !== "cancelled" && matchesDateRange(p.date, range),
   );
   const filteredReceivableChecks = data.checks.filter(
     (c) => c.type === "receivable" && matchesDateRange(c.dueDate, range),
   );
-  const filteredPayments = data.payments.filter((p) =>
-    matchesDateRange(p.date, range),
+  const filteredPayments = data.payments.filter(
+    (p) => p.status !== "cancelled" && matchesDateRange(p.date, range),
   );
   const debtorCustomers = data.customers.filter((c) => c.balanceType === "debtor");
 
@@ -496,44 +606,94 @@ export function useInStoreSettings() {
   );
 }
 
+/**
+ * Live mode sample-overlay guard: these stores initialise from seed data
+ * and render localStorage before the backend sync replaces it, so sample
+ * invoices/customers flashed (and were totalled) as if real. In live
+ * mode seed records (exact seed ids/codes) and DEEPTEST records are
+ * never exposed; the backend sync then replaces the whole list.
+ * Mock mode is untouched.
+ */
+function stripSeedInLive<T>(
+  setting: { value: T[]; save: (next: T[]) => void; readFresh: () => T[] },
+  seed: readonly T[],
+  keyOf: (item: T) => string,
+  nameOf?: (item: T) => string,
+) {
+  if (!IS_LIVE_API || !Array.isArray(setting.value)) return setting;
+  const seedKeys = new Set(seed.map(keyOf));
+  return {
+    ...setting,
+    value: setting.value.filter(
+      (item) =>
+        !seedKeys.has(keyOf(item)) &&
+        !(nameOf && /deeptest|deep[-_\s]?test/i.test(nameOf(item))),
+    ),
+  };
+}
+
 export function useInStoreCustomers() {
-  return usePersistedSetting(
-    IN_STORE_STORAGE_KEYS.customers,
+  return stripSeedInLive(
+    usePersistedSetting(
+      IN_STORE_STORAGE_KEYS.customers,
+      INITIAL_IN_STORE_CUSTOMERS,
+    ),
     INITIAL_IN_STORE_CUSTOMERS,
+    (c) => c.id,
+    (c) => c.fullName,
   );
 }
 
 export function useInStoreSuppliers() {
-  return usePersistedSetting(
-    IN_STORE_STORAGE_KEYS.suppliers,
+  return stripSeedInLive(
+    usePersistedSetting(IN_STORE_STORAGE_KEYS.suppliers, INITIAL_SUPPLIERS),
     INITIAL_SUPPLIERS,
+    (s) => s.id,
+    (s) => s.name,
   );
 }
 
 export function useInStoreInvoices() {
-  return usePersistedSetting(
-    IN_STORE_STORAGE_KEYS.invoices,
+  return stripSeedInLive(
+    usePersistedSetting(
+      IN_STORE_STORAGE_KEYS.invoices,
+      INITIAL_IN_STORE_INVOICES,
+    ),
     INITIAL_IN_STORE_INVOICES,
+    (i) => i.code,
+    (i) => i.customerName,
   );
 }
 
 export function useInStorePurchases() {
-  return usePersistedSetting(
-    IN_STORE_STORAGE_KEYS.purchases,
+  return stripSeedInLive(
+    usePersistedSetting(
+      IN_STORE_STORAGE_KEYS.purchases,
+      INITIAL_WHOLESALE_PURCHASES,
+    ),
     INITIAL_WHOLESALE_PURCHASES,
+    (p) => p.code,
+    (p) => p.supplierName,
   );
 }
 
 export function useInStoreChecks() {
-  return usePersistedSetting(
-    IN_STORE_STORAGE_KEYS.checks,
+  return stripSeedInLive(
+    usePersistedSetting(IN_STORE_STORAGE_KEYS.checks, INITIAL_IN_STORE_CHECKS),
     INITIAL_IN_STORE_CHECKS,
+    (c) => c.id,
+    (c) => c.ownerName ?? "",
   );
 }
 
 export function useInStorePayments() {
-  return usePersistedSetting(
-    IN_STORE_STORAGE_KEYS.payments,
+  return stripSeedInLive(
+    usePersistedSetting(
+      IN_STORE_STORAGE_KEYS.payments,
+      INITIAL_IN_STORE_PAYMENTS,
+    ),
     INITIAL_IN_STORE_PAYMENTS,
+    (p) => p.code,
+    (p) => p.partyName,
   );
 }

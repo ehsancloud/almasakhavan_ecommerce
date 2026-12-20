@@ -22,6 +22,8 @@ export function registerApiClientHooks(next: ApiClientHooks): void {
 }
 
 export interface ApiRequestOptions<TBody = unknown> {
+  /** Internal: prevents infinite refresh loops. */
+  _retriedAfterRefresh?: boolean;
   method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   body?: TBody;
   headers?: Record<string, string>;
@@ -78,6 +80,19 @@ export async function apiRequest<TResponse, TBody = unknown>(
     Accept: "application/json",
     ...options.headers,
   };
+  // Guest cart identity for the backend cart/checkout endpoints.
+  if (typeof window !== "undefined" && !headers["x-guest-token"]) {
+    try {
+      let guestToken = window.localStorage.getItem("almasakhavan_guest_token");
+      if (!guestToken) {
+        guestToken = crypto.randomUUID();
+        window.localStorage.setItem("almasakhavan_guest_token", guestToken);
+      }
+      headers["x-guest-token"] = guestToken;
+    } catch {
+      // Storage unavailable; guest cart simply won't persist.
+    }
+  }
   if (options.body !== undefined && !(options.body instanceof FormData)) {
     headers["Content-Type"] = "application/json";
   }
@@ -104,15 +119,48 @@ export async function apiRequest<TResponse, TBody = unknown>(
       ? ((await response.json()) as Record<string, unknown>)
       : null;
 
-    if (!response.ok) {
-      const code =
+    const nestedError =
+      payload && typeof payload.error === "object" && payload.error !== null
+        ? (payload.error as Record<string, unknown>)
+        : null;
+    const failed = !response.ok || payload?.success === false;
+
+    if (failed) {
+      // Session expired: try one rotating-refresh, then replay the request.
+      if (
+        response.status === 401 &&
+        !options._retriedAfterRefresh &&
+        !path.includes("/auth/")
+      ) {
+        try {
+          await apiRequest("/api/v1/auth/refresh", {
+            method: "POST",
+            body: {},
+            _retriedAfterRefresh: true,
+          });
+          return apiRequest<TResponse, TBody>(path, {
+            ...options,
+            _retriedAfterRefresh: true,
+          });
+        } catch {
+          // Refresh failed too; fall through to the original 401.
+        }
+      }
+      const rawCode =
         typeof payload?.code === "string"
-          ? (payload.code as BusinessErrorCode)
-          : mapHttpStatusToCode(response.status);
+          ? payload.code
+          : typeof nestedError?.code === "string"
+            ? nestedError.code
+            : null;
       const apiErr = new ApiError({
         status: response.status,
-        code,
-        message: typeof payload?.message === "string" ? payload.message : undefined,
+        code: (rawCode as BusinessErrorCode | null) ?? mapHttpStatusToCode(response.status),
+        message:
+          typeof payload?.message === "string"
+            ? payload.message
+            : typeof nestedError?.message === "string"
+              ? nestedError.message
+              : undefined,
         field_errors: (payload?.field_errors as FieldErrorsMap | undefined) ?? {},
         request_id:
           typeof payload?.request_id === "string"
@@ -126,6 +174,13 @@ export async function apiRequest<TResponse, TBody = unknown>(
       throw apiErr;
     }
 
+    // Backend envelope: { success, data, message, meta }. Unwrap data,
+    // preserving meta for paginated lists as { data, meta }.
+    if (payload && "success" in payload && "data" in payload) {
+      return (
+        payload.meta ? { data: payload.data, meta: payload.meta } : payload.data
+      ) as TResponse;
+    }
     return payload as TResponse;
   } catch (err) {
     if (err instanceof ApiError) throw err;

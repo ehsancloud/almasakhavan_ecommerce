@@ -5,8 +5,13 @@ import { ArrowLeftIcon } from "@/components/icons";
 import { ProductCard } from "@/components/product/product-card";
 import { HorizontalScrollTrack } from "@/components/ui/horizontal-scroll-track";
 import { SectionHeading } from "@/components/ui/section-heading";
-import { BEST_SELLER_PRODUCTS, type HomeProductItem } from "@/data/home";
+import {
+  BEST_SELLER_PRODUCTS,
+  HOME_BEST_SELLERS_COUNT,
+  type HomeProductItem,
+} from "@/data/home";
 import { cn } from "@/lib/cn";
+import { formatWeight } from "@/data/products";
 
 export interface BestSellersSectionProps {
   title?: string;
@@ -30,6 +35,10 @@ export function BestSellersSection({
   onQuantityChange,
   className,
 }: BestSellersSectionProps) {
+  // Out-of-stock last, original order kept inside each group.
+  const orderedProducts = [...products]
+    .sort((a, b) => Number(a.inStock === false) - Number(b.inStock === false))
+    .slice(0, HOME_BEST_SELLERS_COUNT);
   return (
     <section className={cn("mx-auto w-full max-w-7xl px-4 sm:px-6 lg:px-10", className)}>
       <SectionHeading
@@ -44,19 +53,21 @@ export function BestSellersSection({
         mobileControls
         trackClassName="-mx-4 px-4 sm:mx-0 sm:px-0 gap-3.5 lg:grid lg:grid-cols-4 lg:gap-5 lg:overflow-visible lg:pb-0"
       >
-        {products.map((product) => (
+        {orderedProducts.map((product) => (
           <ProductCard
             key={product.id}
             id={product.id}
             title={product.title}
             subtitle={product.subtitle}
             price={product.price}
+            unit={formatWeight(product.weightGrams ?? 5000)}
             originalPrice={product.originalPrice}
             image={product.image}
             imageFit={product.imageFit ?? "contain"}
             imageWrapperClassName="bg-[#EEF3E4]"
             href={product.href}
             badge={product.badge}
+            inStock={product.inStock ?? true}
             quantity={quantities?.[product.id]}
             onQuantityChange={
               onQuantityChange

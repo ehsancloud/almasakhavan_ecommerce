@@ -1,6 +1,6 @@
 "use client";
 
-import { useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import type {
   AdminProduct,
   AdminProductInput,
@@ -8,6 +8,16 @@ import type {
   ProductVariant,
 } from "@/lib/admin/catalog-types";
 import { getAdminCategoryById, INITIAL_ADMIN_CATEGORIES } from "@/lib/admin/categories-store";
+import { IS_LIVE_API } from "@/config/env";
+import {
+  fetchLiveAdminProductsFull,
+  fireLive,
+  isBackendId,
+  liveCreateProduct,
+  liveDeleteProduct,
+  liveEnabled,
+  liveUpdateProduct,
+} from "@/lib/live-mutations";
 
 /**
  * PRODUCTS & VARIANTS MOCK ADAPTER — single seam to replace with `/api/admin/products`.
@@ -382,7 +392,7 @@ export function readAdminProducts(): AdminProduct[] {
     const raw = window.localStorage.getItem(PRODUCTS_STORAGE_KEY);
     if (!raw) return INITIAL_ADMIN_PRODUCTS;
     const parsed = JSON.parse(raw) as unknown;
-    return Array.isArray(parsed) && parsed.length > 0
+    return Array.isArray(parsed)
       ? (parsed as AdminProduct[]).map(normalizeProduct)
       : INITIAL_ADMIN_PRODUCTS;
   } catch {
@@ -442,6 +452,18 @@ export function createAdminProduct(
   };
 
   writeAdminProducts([product, ...current]);
+  if (liveEnabled()) {
+    fireLive(
+      "product create",
+      liveCreateProduct(input).then((created) => {
+        writeAdminProducts(
+          readAdminProducts().map((item) =>
+            item.id === product.id ? created : item,
+          ),
+        );
+      }),
+    );
+  }
   return product;
 }
 
@@ -497,6 +519,19 @@ export function updateAdminProduct(
   const next = [...current];
   next[index] = updated;
   writeAdminProducts(next);
+  if (liveEnabled()) {
+    const work = isBackendId(id)
+      ? liveUpdateProduct(id, input, prevProduct)
+      : liveCreateProduct(input);
+    fireLive(
+      "product update",
+      work.then((saved) => {
+        writeAdminProducts(
+          readAdminProducts().map((item) => (item.id === id ? saved : item)),
+        );
+      }),
+    );
+  }
   return updated;
 }
 
@@ -505,6 +540,9 @@ export function deleteAdminProduct(id: string): boolean {
   const next = current.filter((item) => item.id !== id);
   if (next.length === current.length) return false;
   writeAdminProducts(next);
+  if (liveEnabled() && isBackendId(id)) {
+    fireLive("product delete", liveDeleteProduct(id));
+  }
   return true;
 }
 
@@ -559,17 +597,55 @@ function getSnapshot(): string {
   }
 }
 
+let lastLiveProductsSync = 0;
+let liveProductsSyncInFlight = false;
+let liveProductsSyncDone = false;
+
+/** Live mode: refresh the shared product store from the backend catalog. */
+function syncLiveProducts(onDone?: () => void) {
+  if (!IS_LIVE_API) return;
+  if (liveProductsSyncInFlight) return;
+  if (Date.now() - lastLiveProductsSync < 30_000) {
+    if (liveProductsSyncDone) onDone?.();
+    return;
+  }
+  liveProductsSyncInFlight = true;
+  fetchLiveAdminProductsFull()
+    .then((products) => {
+      lastLiveProductsSync = Date.now();
+      writeAdminProducts(products);
+    })
+    .catch(() => {
+      // Backend unreachable: keep the last live snapshot, never sample.
+    })
+    .finally(() => {
+      liveProductsSyncInFlight = false;
+      liveProductsSyncDone = true;
+      onDone?.();
+    });
+}
+
 export function useAdminProducts(): { products: AdminProduct[]; ready: boolean } {
+  const [liveReady, setLiveReady] = useState(
+    !IS_LIVE_API || liveProductsSyncDone,
+  );
+  useEffect(() => {
+    syncLiveProducts(() => setLiveReady(true));
+  }, []);
   const raw = useSyncExternalStore(subscribe, getSnapshot, () => SERVER_SNAPSHOT);
+  // Live mode: no sample/stale products before the first backend sync.
+  if (IS_LIVE_API && !liveReady) return { products: [], ready: false };
   try {
     const parsed = JSON.parse(raw) as AdminProduct[];
     return {
       products: Array.isArray(parsed)
         ? parsed.map(normalizeProduct)
-        : INITIAL_ADMIN_PRODUCTS,
+        : IS_LIVE_API
+          ? []
+          : INITIAL_ADMIN_PRODUCTS,
       ready: true,
     };
   } catch {
-    return { products: INITIAL_ADMIN_PRODUCTS, ready: true };
+    return { products: IS_LIVE_API ? [] : INITIAL_ADMIN_PRODUCTS, ready: true };
   }
 }

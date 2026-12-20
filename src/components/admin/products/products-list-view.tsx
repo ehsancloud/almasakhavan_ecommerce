@@ -24,6 +24,9 @@ import { Button } from "@/components/ui/button";
 import type { AdminProduct } from "@/lib/admin/catalog-types";
 import { useAdminCategories } from "@/lib/admin/categories-store";
 import { formatAdminNumber, formatToman } from "@/lib/admin/format";
+import { IS_LIVE_API } from "@/config/env";
+import { isBackendId } from "@/lib/live-mutations";
+import { isTestRecord } from "@/lib/customers/customer-counts";
 import {
   deleteAdminProduct,
   getActiveVariants,
@@ -93,6 +96,20 @@ export function AdminProductsListView() {
     if (categoryFilter === "all") return products;
     return products.filter((item) => item.categorySlug === categoryFilter);
   }, [products, categoryFilter]);
+
+  // Live filter options: only real backend categories that actually
+  // have a live product — no sample merge, no soft-deleted DEEPTEST
+  // categories lingering in localStorage.
+  const filterCategories = useMemo(() => {
+    if (!IS_LIVE_API) return categories;
+    const slugsWithProducts = new Set(products.map((p) => p.categorySlug));
+    return categories.filter(
+      (category) =>
+        isBackendId(category.id) &&
+        !isTestRecord(category.name, category.slug) &&
+        slugsWithProducts.has(category.slug),
+    );
+  }, [categories, products]);
 
   const columns = useMemo<AdminTableColumn<AdminProduct>[]>(
     () => [
@@ -219,7 +236,7 @@ export function AdminProductsListView() {
             className="h-10 min-w-[148px] cursor-pointer rounded-2xl border border-border-subtle bg-background/70 px-3 text-xs font-bold text-text-primary transition-colors focus:border-brand-primary focus:bg-white focus:outline-none sm:text-[13px]"
           >
             <option value="all">همه دسته‌ها</option>
-            {categories.map((category) => (
+            {filterCategories.map((category) => (
               <option key={category.id} value={category.slug}>
                 {category.name}
               </option>

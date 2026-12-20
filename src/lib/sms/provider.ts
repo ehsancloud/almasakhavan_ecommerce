@@ -2,7 +2,8 @@
 
 import { useSyncExternalStore } from "react";
 import { STORAGE_KEYS } from "@/lib/config/storage-keys";
-import { ENV } from "@/config/env";
+import { ENV, IS_LIVE_API } from "@/config/env";
+import { fireLive, liveSaveSmsTemplate } from "@/lib/live-mutations";
 
 /**
  * ABSTRACT SMS PROVIDER, CONFIG & TEMPLATES STORE (D09 / D14 / A04 / A10).
@@ -336,6 +337,12 @@ export function saveSmsTemplate(
     // Ignore storage errors.
   }
   emitSmsChange();
+  if (IS_LIVE_API) {
+    fireLive(
+      "sms template save",
+      liveSaveSmsTemplate(key, patch.body, patch.active),
+    );
+  }
 }
 
 export function resetSmsTemplate(key: SmsTemplateKey) {

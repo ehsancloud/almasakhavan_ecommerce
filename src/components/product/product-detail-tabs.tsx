@@ -21,6 +21,7 @@ import {
 } from "@/lib/reviews/store";
 import { cn } from "@/lib/cn";
 import { toPersianDigits } from "@/lib/format";
+import { IS_LIVE_API } from "@/config/env";
 
 export type ProductDetailTabKey = "description" | "specs" | "reviews" | "faq";
 
@@ -42,9 +43,24 @@ export function ProductDetailTabs({
 }: ProductDetailTabsProps) {
   const { user } = useAuth();
   const { reviews: allReviews } = useProductReviews();
-  const approvedReviews = allReviews.filter(
-    (r) => r.status === "approved" && r.productId === product.id,
-  );
+  const approvedReviews = IS_LIVE_API
+    ? (product.liveReviews ?? []).map((r) => ({
+        id: r.id,
+        productId: product.id,
+        productName: product.title,
+        customerMobile: "",
+        authorName: r.authorName,
+        rating: r.rating,
+        comment: r.comment,
+        status: "approved" as const,
+        adminReply: undefined,
+        createdAt: r.createdAt,
+      }))
+    : allReviews.filter(
+        (r) => r.status === "approved" && r.productId === product.id,
+      );
+  // Header and tab badge share the API count in live mode.
+  const reviewCount = IS_LIVE_API ? product.reviewCount : approvedReviews.length;
   const canSubmitReview = Boolean(user && hasVerifiedPurchase(user.mobile, product.id));
 
   const [commentText, setCommentText] = useState("");
@@ -118,7 +134,7 @@ export function ProductDetailTabs({
   const tabs: { key: ProductDetailTabKey; label: string; count?: number }[] = [
     { key: "description", label: "توضیحات محصول" },
     { key: "specs", label: "ویژگی‌ها" },
-    { key: "reviews", label: "نظرات کاربران", count: approvedReviews.length },
+    { key: "reviews", label: "نظرات کاربران", count: reviewCount },
     { key: "faq", label: "سوالات متداول" },
   ];
 

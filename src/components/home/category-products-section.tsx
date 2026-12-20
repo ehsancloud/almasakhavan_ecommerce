@@ -12,6 +12,7 @@ import {
   type HomeProductItem,
 } from "@/data/home";
 import { cn } from "@/lib/cn";
+import { formatWeight } from "@/data/products";
 
 export interface CategoryProductsSectionProps {
   title?: string;
@@ -55,8 +56,11 @@ export function CategoryProductsSection({
   onQuantityChange,
   className,
 }: CategoryProductsSectionProps) {
-  const resolvedProducts =
-    products ?? getHomeProductsByCategory(activeCategory);
+  const resolvedProducts = [
+    ...(products ?? getHomeProductsByCategory(activeCategory)),
+  ].sort(
+    (a, b) => Number(a.inStock === false) - Number(b.inStock === false),
+  );
   const action = getHomeCategoryAction(activeCategory);
 
   return (
@@ -93,12 +97,14 @@ export function CategoryProductsSection({
                 title={product.title}
                 subtitle={product.subtitle}
                 price={product.price}
+                unit={formatWeight(product.weightGrams ?? 5000)}
                 originalPrice={product.originalPrice}
                 image={product.image}
                 imageFit={product.imageFit ?? "contain"}
                 imageWrapperClassName="bg-[#EEF3E4]"
                 href={product.href}
                 badge={product.badge}
+            inStock={product.inStock ?? true}
                 quantity={quantities?.[product.id]}
                 onQuantityChange={
                   onQuantityChange

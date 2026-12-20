@@ -20,12 +20,14 @@ export const ROLE_LABELS: Record<AdminRole, string> = {
   super_admin: "مدیر کل",
   writer: "نویسنده",
   support: "پشتیبان",
+  pos_manager: "مدیر حضوری",
 };
 
 export const ROLE_DESCRIPTIONS: Record<AdminRole, string> = {
   super_admin: "دسترسی کامل به تنظیمات، سفارشات، کاربران و تمام بخش‌های فروشگاه",
   writer: "مدیریت نوشته‌های وبلاگ، بنرها، صفحه اصلی و ویرایش متن صفحات",
   support: "مشاهده سفارشات و مشتریان، و پاسخگویی و مدیریت تیکت‌های پشتیبانی",
+  pos_manager: "مدیریت فروش حضوری، انبار، چک‌ها، پرداخت‌ها و مشتریان فروشگاه",
 };
 
 export const ACTION_LABELS: Record<PermissionAction, string> = {
@@ -63,6 +65,7 @@ export const ROLE_DASHBOARD_MODE: Record<AdminRole, AdminDashboardMode> = {
   super_admin: "full",
   writer: "content",
   support: "support",
+  pos_manager: "support",
 };
 
 /**
@@ -110,6 +113,13 @@ export const ROLE_PERMISSIONS: Record<AdminRole, RoleResourceMatrix> = {
     orders: ["view"],
     customers: ["view"],
     support: ["view", "create", "reply", "changeStatus"],
+  },
+  // POS manager lives in /in-store; in /admin they only see the dashboard
+  // shell (login redirects them to the in-store panel).
+  pos_manager: {
+    dashboard: ["view"],
+    orders: ["view"],
+    customers: ["view"],
   },
 };
 
@@ -482,6 +492,7 @@ export function getAllowedNavItems(
  * Returns the first route a role is allowed to enter after signing in.
  */
 export function getFirstAllowedRoute(role: AdminRole): string {
+  if (role === "pos_manager") return "/in-store";
   const allowed = getAllowedNavItems(role);
   if (allowed.length === 0) return "/admin/login";
   return allowed[0].href;

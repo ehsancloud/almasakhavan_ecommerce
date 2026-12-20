@@ -40,6 +40,11 @@ import {
 } from "@/lib/admin/permissions";
 import { canAccessInStorePath } from "@/lib/in-store/permissions";
 import { IS_SMS_MOCK_MODE, maskMobileNumber, MOCK_OTP_CODE } from "@/lib/sms/provider";
+import { IS_LIVE_API } from "@/config/env";
+import {
+  ADMIN_SESSION_COOKIE,
+  setSessionPresenceCookie,
+} from "@/lib/session-cookies";
 import type { AdminRole } from "@/lib/admin/types";
 
 function resolveAllowedDestination(role: AdminRole, nextPath: string | null) {
@@ -81,6 +86,9 @@ export function AdminLoginForm() {
 
   useEffect(() => {
     if (!ready || !user) return;
+    // Session predates the middleware presence cookie: set it before
+    // redirecting or middleware would bounce straight back here.
+    setSessionPresenceCookie(ADMIN_SESSION_COOKIE);
     router.replace(resolveAllowedDestination(user.role, nextParam));
   }, [ready, user, nextParam, router]);
 
@@ -88,10 +96,25 @@ export function AdminLoginForm() {
     event.preventDefault();
     if (isSubmitting) return;
 
+    // Browser autofill can fill the DOM inputs without firing React
+    // onChange; read the submitted form values so autofilled
+    // credentials are not submitted as empty state.
+    const formData = new FormData(event.currentTarget);
+    const submittedUsername =
+      String(formData.get("username") ?? "").trim() || username;
+    const submittedPassword =
+      String(formData.get("password") ?? "") || password;
+    if (submittedUsername !== username) setUsernameDraft(submittedUsername);
+    if (submittedPassword !== password) setPassword(submittedPassword);
+
     setError(null);
     setIsSubmitting(true);
     try {
-      const challenge = await beginAdminLogin({ username, password, rememberMe });
+      const challenge = await beginAdminLogin({
+        username: submittedUsername,
+        password: submittedPassword,
+        rememberMe,
+      });
       setPending(challenge);
       setOtpCode("");
       setOtpIssuedAt(Date.now());
@@ -173,9 +196,15 @@ export function AdminLoginForm() {
         </div>
 
         {!pending ? (
-          <form onSubmit={handleCredentialsSubmit} noValidate className="mt-6 flex flex-col gap-4">
+          <form
+            onSubmit={handleCredentialsSubmit}
+            noValidate
+            autoComplete="on"
+            className="mt-6 flex flex-col gap-4"
+          >
             <TextField
               id="admin-username"
+              name="username"
               label="نام کاربری"
               required
               dir="ltr"
@@ -192,6 +221,7 @@ export function AdminLoginForm() {
 
             <PasswordField
               id="admin-password"
+              name="password"
               label="رمز عبور"
               required
               dir="ltr"
@@ -316,7 +346,8 @@ export function AdminLoginForm() {
           </form>
         )}
 
-        {/* Quick demo guide */}
+        {/* Quick demo guide (mock mode only; never shown against the live backend) */}
+        {!IS_LIVE_API && (
         <div className="mt-6 rounded-2xl border border-border-subtle bg-background/70 p-3.5 text-[11px] text-text-muted">
           <p className="mb-2 font-bold text-brand-dark">حساب‌های نمونه‌ی تست (کد OTP: ۱۲۳۴۵۶):</p>
           <ul className="flex flex-col gap-1.5">
@@ -332,6 +363,7 @@ export function AdminLoginForm() {
             ))}
           </ul>
         </div>
+        )}
 
         <div className="mt-4 text-center">
           <Link

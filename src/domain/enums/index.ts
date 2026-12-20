@@ -44,7 +44,12 @@ export const STOCK_MOVEMENT_TYPES = [
 ] as const;
 export type DomainStockMovementType = (typeof STOCK_MOVEMENT_TYPES)[number];
 
-export const ADMIN_ROLES = ["super_admin", "writer", "support"] as const;
+export const ADMIN_ROLES = [
+  "super_admin",
+  "writer",
+  "support",
+  "pos_manager",
+] as const;
 export type DomainAdminRole = (typeof ADMIN_ROLES)[number];
 
 export const CUSTOMER_CHANNELS = ["online", "in_store"] as const;

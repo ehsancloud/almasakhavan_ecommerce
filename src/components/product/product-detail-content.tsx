@@ -2,7 +2,7 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ArrowLeftIcon,
   CartIcon,
@@ -44,11 +44,20 @@ import {
   useAdminProducts,
 } from "@/lib/admin/products-store";
 import { cn } from "@/lib/cn";
+import { IS_LIVE_API } from "@/config/env";
+import { fetchLiveProduct, fetchLiveProducts } from "@/lib/live-api";
+import { ProductPageSkeleton } from "@/components/skeletons/page-skeletons";
+import {
+  fetchLiveWishlistSlugs,
+  fireLive,
+  liveToggleWishlist,
+} from "@/lib/live-mutations";
 import {
   calculateDiscountPercent,
   formatPrice,
   toPersianDigits,
 } from "@/lib/format";
+import { useProductReviews } from "@/lib/reviews/store";
 
 export interface ProductDetailContentProps {
   product: CatalogProduct;
@@ -75,7 +84,34 @@ const MINI_TRUST_ITEMS = [
 /**
  * Complete responsive single-product view with gallery, cart controls, tabs, similar products, and CTA banner.
  */
-export function ProductDetailContent({ product }: ProductDetailContentProps) {
+export function ProductDetailContent({
+  product: initialProduct,
+}: ProductDetailContentProps) {
+  const [liveProduct, setLiveProduct] = useState<CatalogProduct | null>(null);
+  const [liveChecked, setLiveChecked] = useState(!IS_LIVE_API);
+  const [liveSimilar, setLiveSimilar] = useState<CatalogProduct[] | null>(null);
+  const product = liveProduct ?? initialProduct;
+
+  useEffect(() => {
+    if (!IS_LIVE_API) return;
+    let cancelled = false;
+    fetchLiveProduct(initialProduct.id).then((fetched) => {
+      if (cancelled) return;
+      if (fetched) setLiveProduct(fetched);
+      setLiveChecked(true);
+    });
+    fetchLiveProducts()
+      .then((products) => {
+        if (!cancelled) setLiveSimilar(products);
+      })
+      .catch(() => {
+        if (!cancelled) setLiveSimilar([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [initialProduct.id]);
+
   const { totalCount, quantitiesById, setItemQuantity } = useCart();
   const { products: adminProducts } = useAdminProducts();
 
@@ -89,11 +125,33 @@ export function ProductDetailContent({ product }: ProductDetailContentProps) {
     getBaseWeight(product),
   );
   const [isFavorite, setIsFavorite] = useState(false);
+  useEffect(() => {
+    if (!IS_LIVE_API) return;
+    let cancelled = false;
+    fetchLiveWishlistSlugs()
+      .then((slugs) => {
+        if (!cancelled && slugs.includes(product.id)) setIsFavorite(true);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [product.id]);
+  const toggleFavorite = () => {
+    const next = !isFavorite;
+    setIsFavorite(next);
+    if (IS_LIVE_API) {
+      fireLive("wishlist toggle", liveToggleWishlist(product.id, next));
+    }
+  };
   const [activeTab, setActiveTab] = useState<ProductDetailTabKey>("description");
   const tabsSectionRef = useRef<HTMLDivElement | null>(null);
 
+  const baseWeight = getBaseWeight(product);
   const selectedVariant =
     liveVariants.find((v) => v.id === selectedVariantId) ??
+    liveVariants.find((v) => v.weightValue === baseWeight && v.stock > 0) ??
+    liveVariants.find((v) => v.weightValue === baseWeight) ??
     liveVariants.find((v) => v.stock > 0) ??
     liveVariants[0] ??
     null;
@@ -122,11 +180,15 @@ export function ProductDetailContent({ product }: ProductDetailContentProps) {
     currentOriginalPrice,
   );
 
+  // Live: loading/empty instead of flashing sample related products.
+  const similarSource = IS_LIVE_API
+    ? (liveSimilar ?? [])
+    : CATALOG_PRODUCTS;
   const similarProducts = [
-    ...CATALOG_PRODUCTS.filter(
+    ...similarSource.filter(
       (item) => item.id !== product.id && item.category === product.category,
     ),
-    ...CATALOG_PRODUCTS.filter(
+    ...similarSource.filter(
       (item) => item.id !== product.id && item.category !== product.category,
     ),
   ].slice(0, 4);
@@ -155,7 +217,13 @@ export function ProductDetailContent({ product }: ProductDetailContentProps) {
     const otherAdmin = adminProducts.find(
       (p) => p.slug === targetProduct.id || p.id === targetProduct.id,
     );
-    const otherVar = otherAdmin ? getActiveVariants(otherAdmin)[0] : null;
+    const otherVariants = otherAdmin ? getActiveVariants(otherAdmin) : [];
+    const otherBaseWeight = getBaseWeight(targetProduct);
+    const otherVar =
+      otherVariants.find((v) => v.weightValue === otherBaseWeight) ??
+      otherVariants.find((v) => v.stock > 0) ??
+      otherVariants[0] ??
+      null;
     const resolvedWeight = weight ?? getBaseWeight(targetProduct);
     const { price: unitPrice } = getPricingForWeight(targetProduct, resolvedWeight);
     setItemQuantity(
@@ -179,6 +247,20 @@ export function ProductDetailContent({ product }: ProductDetailContentProps) {
     setActiveTab("reviews");
     tabsSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
+
+  // One consistent count everywhere. Live mode follows the API
+  // (reviewCount/rating from the product payload; the reviews tab shows
+  // the same count). Mock mode counts the approved reviews actually
+  // listed in the tab.
+  const { reviews: allReviews } = useProductReviews();
+  const approvedReviewCount = IS_LIVE_API
+    ? product.reviewCount
+    : allReviews.filter(
+        (r) => r.status === "approved" && r.productId === product.id,
+      ).length;
+
+  // Live mode: skeleton instead of flashing sample price/badge/rating.
+  if (IS_LIVE_API && !liveChecked) return <ProductPageSkeleton />;
 
   const badgeIcon =
     product.badge?.icon === "flame" ? (
@@ -215,7 +297,7 @@ export function ProductDetailContent({ product }: ProductDetailContentProps) {
                 title={product.title}
                 images={product.gallery}
                 isFavorite={isFavorite}
-                onToggleFavorite={() => setIsFavorite((prev) => !prev)}
+                onToggleFavorite={toggleFavorite}
               />
             </div>
 
@@ -250,7 +332,7 @@ export function ProductDetailContent({ product }: ProductDetailContentProps) {
                     ))}
                   </span>
                   <span className="font-bold text-text-primary tabular-nums">
-                    {toPersianDigits(product.reviewCount)} نظر مشتری
+                    {toPersianDigits(approvedReviewCount)} نظر مشتری
                   </span>
                   <span className="tabular-nums">
                     ({toPersianDigits(product.rating)})
@@ -379,7 +461,7 @@ export function ProductDetailContent({ product }: ProductDetailContentProps) {
                     isFavorite ? "حذف از علاقه‌مندی‌ها" : "افزودن به علاقه‌مندی‌ها"
                   }
                   aria-pressed={isFavorite}
-                  onClick={() => setIsFavorite((prev) => !prev)}
+                  onClick={toggleFavorite}
                   className={cn(
                     "flex h-12 w-12 shrink-0 items-center justify-center rounded-full border transition-colors cursor-pointer",
                     isFavorite
@@ -496,13 +578,20 @@ export function ProductDetailContent({ product }: ProductDetailContentProps) {
                 title={item.title}
                 subtitle={item.subtitle}
                 price={item.price}
+                unit={formatWeight(getBaseWeight(item))}
                 originalPrice={item.originalPrice}
                 image={item.image}
                 imageFit={item.imageFit ?? "contain"}
                 imageWrapperClassName="bg-[#EEF3E4]"
                 href={item.href}
                 badge={item.badge}
-                quantity={quantitiesById[item.id] ?? 0}
+                quantity={
+                  quantitiesById[
+                    item.variants?.find(
+                      (v) => v.weight === getBaseWeight(item),
+                    )?.id ?? item.id
+                  ] ?? 0
+                }
                 onQuantityChange={(next) => handleSetCartQty(item, next)}
                 className="w-[262px] sm:w-[274px] shrink-0 snap-start lg:w-auto"
               />

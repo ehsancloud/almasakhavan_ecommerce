@@ -4,7 +4,6 @@ import type { ReactNode } from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { HeroSection } from "@/components/hero/hero-section";
 import { BestSellersSection } from "@/components/home/best-sellers-section";
-import { CategoriesSection } from "@/components/home/categories-section";
 import { CategoryProductsSection } from "@/components/home/category-products-section";
 import { Header } from "@/components/layout/header";
 import { useCart } from "@/context/cart-context";
@@ -16,6 +15,14 @@ import {
   type HomeProductItem,
 } from "@/data/home";
 import { formatWeight, isProductCategory } from "@/data/products";
+import { IS_LIVE_API } from "@/config/env";
+import {
+  catalogToHomeItem,
+  fetchLiveCategories,
+  fetchLiveProducts,
+} from "@/lib/live-api";
+import type { CategoryItem } from "@/data/home";
+import { CategoriesSection } from "@/components/home/categories-section";
 
 export interface HomePageContentProps {
   promoBannersSlot?: ReactNode;
@@ -59,15 +66,60 @@ export function HomePageContent({
     };
   }, []);
 
-  const categoryProducts = useMemo(
-    () => getHomeProductsByCategory(activeCategory),
-    [activeCategory],
+  const [liveProducts, setLiveProducts] = useState<HomeProductItem[] | null>(
+    null,
   );
+  const [liveCategories, setLiveCategories] = useState<CategoryItem[] | null>(
+    null,
+  );
+  const [liveLoadFailed, setLiveLoadFailed] = useState(false);
+
+  useEffect(() => {
+    if (!IS_LIVE_API) return;
+    let cancelled = false;
+    fetchLiveProducts()
+      .then((products) => {
+        if (!cancelled) setLiveProducts(products.map(catalogToHomeItem));
+      })
+      .catch(() => {
+        if (!cancelled) setLiveLoadFailed(true);
+      });
+    fetchLiveCategories()
+      .then((categories) => {
+        if (!cancelled) setLiveCategories(categories);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Live mode: empty (loading) instead of flashing sample products/prices;
+  // static content only returns on a hard fetch failure.
+  const liveLoading = IS_LIVE_API && liveProducts === null && !liveLoadFailed;
+  const bestSellers =
+    liveProducts ?? (IS_LIVE_API && !liveLoadFailed ? [] : BEST_SELLER_PRODUCTS);
+  const bestSellerQuantities: Record<string, number> = {};
+  for (const product of bestSellers) {
+    bestSellerQuantities[product.id] =
+      quantitiesById[product.variantId ?? product.id] ?? 0;
+  }
+  const allHomeProducts =
+    liveProducts ?? (IS_LIVE_API && !liveLoadFailed ? [] : ALL_HOME_PRODUCTS);
+
+  const categoryProducts = useMemo(() => {
+    if (liveProducts) {
+      return activeCategory === "all"
+        ? liveProducts
+        : liveProducts.filter((p) => p.category === activeCategory);
+    }
+    return getHomeProductsByCategory(activeCategory);
+  }, [activeCategory, liveProducts]);
 
   const categorySectionQuantities: Record<string, number> = {};
   for (const product of categoryProducts) {
     categorySectionQuantities[product.id] =
-      quantitiesById[resolveCanonicalId(product.id)] ?? 0;
+      quantitiesById[product.variantId ?? resolveCanonicalId(product.id)] ?? 0;
   }
 
   const handleSelectCategory = (categoryId: string) => {
@@ -91,12 +143,16 @@ export function HomePageContent({
   const handleQuantityChange = (productId: string, nextQuantity: number) => {
     const product =
       categoryProducts.find((item) => item.id === productId) ??
-      ALL_HOME_PRODUCTS.find((item) => item.id === productId);
+      allHomeProducts.find((item) => item.id === productId);
     if (!product) return;
 
     setItemQuantity(
       {
-        id: resolveCanonicalId(product.id),
+        id: product.variantId ?? resolveCanonicalId(product.id),
+        productId: resolveCanonicalId(product.id),
+        variantId: product.variantId,
+        sku: product.sku,
+        maxStock: product.maxStock,
         title: product.title,
         weightLabel: formatWeight(product.weightGrams ?? 5000),
         unitPrice: product.price,
@@ -114,7 +170,8 @@ export function HomePageContent({
       <HeroSection showHeader={false} />
 
       <BestSellersSection
-        quantities={quantitiesById}
+        products={bestSellers}
+        quantities={bestSellerQuantities}
         onQuantityChange={handleQuantityChange}
       />
 
@@ -122,14 +179,23 @@ export function HomePageContent({
 
       {categoriesSlot ?? (
         <CategoriesSection
+          categories={
+            liveCategories ??
+            (IS_LIVE_API && !liveLoadFailed ? [] : undefined)
+          }
           activeCategoryId={activeCategory}
           onSelectCategory={handleSelectCategory}
         />
       )}
 
       <CategoryProductsSection
+        products={
+          liveProducts || (IS_LIVE_API && !liveLoadFailed)
+            ? categoryProducts
+            : undefined
+        }
         activeCategory={activeCategory}
-        isLoading={isSwitchingCategory}
+        isLoading={isSwitchingCategory || liveLoading}
         quantities={categorySectionQuantities}
         onQuantityChange={handleQuantityChange}
       />

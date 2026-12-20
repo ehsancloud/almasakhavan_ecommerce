@@ -5,6 +5,8 @@ import { BlogListingContent } from "@/components/blog/blog-listing-content";
 import { Footer } from "@/components/layout/footer";
 import { BlogListingPageSkeleton } from "@/components/skeletons/page-skeletons";
 import { BLOG_POSTS } from "@/data/blog";
+import { IS_LIVE_API } from "@/config/env";
+import { fetchLiveBlogPostsServer } from "@/lib/blog-live";
 
 export const metadata: Metadata = {
   title: "وبلاگ | دانش، نکات و تازه‌های دنیای برنج",
@@ -50,7 +52,12 @@ function BlogListingFallback() {
   return <BlogListingPageSkeleton />;
 }
 
-export default function BlogPage() {
+export default async function BlogPage() {
+  // Live mode: SSR + JSON-LD use real API articles only (empty on backend
+  // failure) so sample slugs never appear in server HTML. Mock keeps fixtures.
+  const posts = IS_LIVE_API
+    ? ((await fetchLiveBlogPostsServer()) ?? [])
+    : BLOG_POSTS;
   const blogJsonLd = {
     "@context": "https://schema.org",
     "@type": "Blog",
@@ -67,7 +74,7 @@ export default function BlogPage() {
         url: `${SITE_URL}/Logo.png`,
       },
     },
-    blogPost: BLOG_POSTS.map((post) => ({
+    blogPost: posts.map((post) => ({
       "@type": "BlogPosting",
       headline: post.title,
       description: post.metaDescription,
@@ -89,7 +96,7 @@ export default function BlogPage() {
         dangerouslySetInnerHTML={{ __html: JSON.stringify(blogJsonLd).replace(/</g, "\\u003c") }}
       />
       <Suspense fallback={<BlogListingFallback />}>
-        <BlogListingContent />
+        <BlogListingContent initialPosts={posts} />
       </Suspense>
       <Footer />
     </div>

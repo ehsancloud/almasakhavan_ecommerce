@@ -1,10 +1,21 @@
 "use client";
 
-import { useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
+import { IS_LIVE_API } from "@/config/env";
+import {
+  fetchLiveAdminCategories,
+  fireLive,
+  isBackendId,
+  liveCreateCategory,
+  liveDeleteCategory,
+  liveEnabled,
+  liveUpdateCategory,
+} from "@/lib/live-mutations";
 import type {
   AdminCategory,
   AdminCategoryInput,
 } from "@/lib/admin/catalog-types";
+import { isTestRecord } from "@/lib/customers/customer-counts";
 
 /**
  * CATEGORIES MOCK ADAPTER — single seam to replace with `/api/admin/categories`.
@@ -153,7 +164,7 @@ function readCategories(): AdminCategory[] {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return INITIAL_ADMIN_CATEGORIES;
     const parsed = JSON.parse(raw) as unknown;
-    return Array.isArray(parsed) && parsed.length > 0
+    return Array.isArray(parsed)
       ? (parsed as AdminCategory[])
       : INITIAL_ADMIN_CATEGORIES;
   } catch {
@@ -188,6 +199,20 @@ export function createAdminCategory(input: AdminCategoryInput): AdminCategory {
     createdAt: new Date().toISOString(),
   };
   writeCategories([next, ...current]);
+  if (liveEnabled()) {
+    fireLive(
+      "category create",
+      liveCreateCategory(input).then((created) => {
+        writeCategories(
+          readCategories().map((item) =>
+            item.id === next.id
+              ? { ...created, description: next.description, parentId: next.parentId }
+              : item,
+          ),
+        );
+      }),
+    );
+  }
   return next;
 }
 
@@ -210,6 +235,23 @@ export function updateAdminCategory(
   const next = [...current];
   next[index] = updated;
   writeCategories(next);
+  if (liveEnabled()) {
+    const work = isBackendId(id)
+      ? liveUpdateCategory(id, input)
+      : liveCreateCategory(input);
+    fireLive(
+      "category update",
+      work.then((saved) => {
+        writeCategories(
+          readCategories().map((item) =>
+            item.id === id
+              ? { ...saved, description: updated.description, parentId: updated.parentId }
+              : item,
+          ),
+        );
+      }),
+    );
+  }
   return updated;
 }
 
@@ -220,12 +262,23 @@ export function deleteAdminCategory(id: string): boolean {
     .map((item) => (item.parentId === id ? { ...item, parentId: null } : item));
   if (next.length === current.length) return false;
   writeCategories(next);
+  if (liveEnabled() && isBackendId(id)) {
+    fireLive("category delete", liveDeleteCategory(id));
+  }
   return true;
 }
 
 export function getCategoryStats(items: readonly AdminCategory[]) {
   const baseActive = INITIAL_ADMIN_CATEGORIES.filter((c) => c.status === "active").length;
   const activeCount = items.filter((c) => c.status === "active").length;
+  if (IS_LIVE_API) {
+    return {
+      total: items.length,
+      active: activeCount,
+      categorizedProducts: items.reduce((sum, c) => sum + c.productCount, 0),
+      uncategorizedProducts: 0,
+    };
+  }
   return {
     total: CATEGORIES_BASELINE.total + (items.length - INITIAL_ADMIN_CATEGORIES.length),
     active: CATEGORIES_BASELINE.active + (activeCount - baseActive),
@@ -258,15 +311,56 @@ function getSnapshot(): string {
   }
 }
 
+let lastLiveCategoriesSync = 0;
+let liveCategoriesSyncDone = false;
+function syncLiveCategories(onDone?: () => void) {
+  if (!IS_LIVE_API) return;
+  if (Date.now() - lastLiveCategoriesSync < 30_000) {
+    if (liveCategoriesSyncDone) onDone?.();
+    return;
+  }
+  lastLiveCategoriesSync = Date.now();
+  fetchLiveAdminCategories()
+    .then((categories) =>
+      // Soft-deleted test categories must not survive in localStorage.
+      writeCategories(
+        categories.filter((c) => !isTestRecord(c.name, c.slug)),
+      ),
+    )
+    .catch(() => {
+      lastLiveCategoriesSync = 0;
+    })
+    .finally(() => {
+      liveCategoriesSyncDone = true;
+      onDone?.();
+    });
+}
+
 export function useAdminCategories(): { categories: AdminCategory[]; ready: boolean } {
+  const [liveReady, setLiveReady] = useState(
+    !IS_LIVE_API || liveCategoriesSyncDone,
+  );
+  useEffect(() => {
+    syncLiveCategories(() => setLiveReady(true));
+  }, []);
   const raw = useSyncExternalStore(subscribe, getSnapshot, () => SERVER_SNAPSHOT);
+  // Live mode: no sample/stale categories (incl. DEEPTEST) before sync.
+  if (IS_LIVE_API && !liveReady) return { categories: [], ready: false };
   try {
     const parsed = JSON.parse(raw) as AdminCategory[];
+    const categories = Array.isArray(parsed)
+      ? parsed
+      : INITIAL_ADMIN_CATEGORIES;
     return {
-      categories: Array.isArray(parsed) ? parsed : INITIAL_ADMIN_CATEGORIES,
+      categories: IS_LIVE_API
+        ? categories.filter((c) => !isTestRecord(c.name, c.slug))
+        : categories,
       ready: true,
     };
   } catch {
-    return { categories: INITIAL_ADMIN_CATEGORIES, ready: true };
+    return {
+      categories: IS_LIVE_API ? [] : INITIAL_ADMIN_CATEGORIES,
+      ready: true,
+    };
   }
 }

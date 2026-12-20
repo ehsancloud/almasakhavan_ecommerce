@@ -11,8 +11,11 @@ import {
   LogOutIcon,
   ReceiptIcon,
   UserIcon,
+  WalletIcon,
 } from "@/components/icons";
-import { SITE_CONTACT } from "@/data/site";
+import { useSiteContact } from "@/lib/site-contact";
+import { useAdminAuth } from "@/lib/admin/auth";
+import { adminPanelHrefForUser, useAuth } from "@/lib/auth";
 import { cn } from "@/lib/cn";
 
 interface NavEntry {
@@ -25,6 +28,7 @@ interface NavEntry {
 const NAV_ENTRIES: NavEntry[] = [
   { label: "پیشخوان", href: "/account", icon: <GridIcon className="h-4 w-4" />, exact: true },
   { label: "سفارش‌های من", href: "/account/orders", icon: <ReceiptIcon className="h-4 w-4" /> },
+  { label: "کیف پول", href: "/account/wallet", icon: <WalletIcon className="h-4 w-4" /> },
   { label: "پیگیری سفارش", href: "/track", icon: <BoxIcon className="h-4 w-4" /> },
   { label: "پشتیبانی", href: "/account/support", icon: <HeadsetIcon className="h-4 w-4" /> },
   { label: "اطلاعات حساب", href: "/account/profile", icon: <UserIcon className="h-4 w-4" /> },
@@ -64,6 +68,13 @@ export function AccountNav({
   onNavigate,
 }: AccountNavProps) {
   const pathname = usePathname();
+  const { user: adminUser } = useAdminAuth();
+  const { user } = useAuth();
+  const adminPanelHref = adminUser
+    ? adminUser.role === "pos_manager"
+      ? "/in-store"
+      : "/admin"
+    : adminPanelHrefForUser(user);
 
   return (
     <nav aria-label="منوی حساب کاربری" className={cn("flex flex-col gap-1", className)}>
@@ -94,6 +105,27 @@ export function AccountNav({
         );
       })}
 
+      {adminPanelHref && (
+        <Link
+          href={adminPanelHref}
+          className="flex min-h-11 items-center gap-2 rounded-2xl bg-surface-light px-3 py-2.5 text-xs font-bold text-brand-dark transition-colors hover:bg-brand-light"
+        >
+          <GridIcon className="h-4 w-4" />
+          پنل مدیریت
+        </Link>
+      )}
+
+      {adminPanelHref && (
+        <Link
+          href={adminPanelHref}
+          onClick={onNavigate}
+          className="flex min-h-11 items-center gap-2 rounded-2xl bg-surface-light px-3 py-2.5 text-xs font-bold text-brand-dark transition-colors hover:bg-brand-light"
+        >
+          <GridIcon className="h-4 w-4" />
+          پنل مدیریت
+        </Link>
+      )}
+
       <button
         type="button"
         onClick={onLogout}
@@ -109,19 +141,22 @@ export function AccountNav({
 
 /** Support CTA shown under the profile card on desktop. */
 export function AccountSupportCard() {
+  const siteContact = useSiteContact();
   return (
     <div className="flex flex-col gap-2.5 rounded-[22px] bg-[#EEF4E5] p-4 text-xs">
       <p className="font-bold text-brand-dark">سوالی دارید؟ با ما در تماس باشید.</p>
       <p className="text-[11px] leading-6 text-text-muted">
         تیم پشتیبانی الماس اخوان همه روزه از ۹ صبح تا ۹ شب پاسخگوی شماست.
       </p>
-      <a
-        href={SITE_CONTACT.phoneHref}
-        dir="ltr"
-        className="mt-1 inline-flex h-9 items-center justify-center rounded-full bg-brand-primary text-xs font-bold tabular-nums text-white transition-colors hover:bg-brand-dark"
-      >
-        {SITE_CONTACT.phoneDisplay}
-      </a>
+      {!siteContact.phoneIsPlaceholder && (
+        <a
+          href={siteContact.phoneHref}
+          dir="ltr"
+          className="mt-1 inline-flex h-9 items-center justify-center rounded-full bg-brand-primary text-xs font-bold tabular-nums text-white transition-colors hover:bg-brand-dark"
+        >
+          {siteContact.phoneDisplay}
+        </a>
+      )}
     </div>
   );
 }

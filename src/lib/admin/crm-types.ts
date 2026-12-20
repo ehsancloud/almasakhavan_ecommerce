@@ -13,6 +13,8 @@ export interface AdminOrderItem {
   weight: string;
   quantity: number;
   unitPrice: number;
+  /** Backend line total (quantity * unitPrice at purchase time). */
+  lineTotal?: number;
   image: string;
 }
 
@@ -42,6 +44,12 @@ export interface AdminOrder {
   shippingAddress: string;
   createdAt: string;
   status: AdminOrderStatus;
+  /** Raw backend status (live only), e.g. "CANCELED" — the UI status map
+   * collapses canceled/refunded into "completed", so totals need this. */
+  backendStatus?: string;
+  /** Raw backend payment status (live only), e.g. "PAID" / "UNPAID".
+   * Paid-only aggregates must check this, not the UI status. */
+  paymentStatus?: string;
   items: AdminOrderItem[];
   subtotal: number;
   discount?: number;

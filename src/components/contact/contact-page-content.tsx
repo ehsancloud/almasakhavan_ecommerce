@@ -21,7 +21,10 @@ import { Button } from "@/components/ui/button";
 import { SectionHeading } from "@/components/ui/section-heading";
 import { useCart } from "@/context/cart-context";
 import { CONTACT_FAQS, SITE_CONTACT } from "@/data/site";
+import { useSiteContact } from "@/lib/site-contact";
 import { cn } from "@/lib/cn";
+import { IS_LIVE_API } from "@/config/env";
+import { fireLive, liveSubmitContact } from "@/lib/live-mutations";
 
 /**
  * Contact page content with banner, info cards, interactive map, message form, FAQs, and support CTA.
@@ -41,6 +44,7 @@ export function ContactPageContent() {
 }
 
 function ContactPageInner({ initialSubject }: { initialSubject: string }) {
+  const siteContact = useSiteContact();
   const { totalCount } = useCart();
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
@@ -52,6 +56,17 @@ function ContactPageInner({ initialSubject }: { initialSubject: string }) {
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim() || !phone.trim() || !message.trim()) return;
+    if (IS_LIVE_API) {
+      fireLive(
+        "contact submit",
+        liveSubmitContact({
+          name: name.trim(),
+          phone: phone.trim(),
+          subject: subject.trim(),
+          message: message.trim(),
+        }),
+      );
+    }
     setSubmitted(true);
     setName("");
     setPhone("");
@@ -84,11 +99,15 @@ function ContactPageInner({ initialSubject }: { initialSubject: string }) {
         {/* 3 Contact Info Cards */}
         <section
           aria-label="راه‌های ارتباطی"
-          className="grid grid-cols-1 gap-4 md:grid-cols-3"
+          className={cn(
+            "grid grid-cols-1 gap-4",
+            siteContact.phoneIsPlaceholder ? "md:grid-cols-2" : "md:grid-cols-3",
+          )}
         >
-          {/* Phone */}
+          {/* Phone — hidden entirely while settings hold a placeholder */}
+          {!siteContact.phoneIsPlaceholder && (
           <a
-            href={SITE_CONTACT.phoneHref}
+            href={siteContact.phoneHref}
             className="flex items-center gap-3.5 rounded-[22px] border border-border-subtle bg-white p-4 sm:p-5 shadow-card transition-shadow hover:shadow-card-hover"
           >
             <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-brand-primary text-white">
@@ -102,17 +121,18 @@ function ContactPageInner({ initialSubject }: { initialSubject: string }) {
                 dir="ltr"
                 className="mt-0.5 text-sm font-bold text-text-primary text-end tabular-nums"
               >
-                {SITE_CONTACT.phoneDisplay}
+                {siteContact.phoneDisplay}
               </p>
               <p className="mt-0.5 text-[11px] text-text-muted">
-                {SITE_CONTACT.phoneHours}
+                {siteContact.phoneHours}
               </p>
             </div>
           </a>
+          )}
 
           {/* Email */}
           <a
-            href={`mailto:${SITE_CONTACT.email}`}
+            href={`mailto:${siteContact.email}`}
             className="flex items-center gap-3.5 rounded-[22px] border border-border-subtle bg-white p-4 sm:p-5 shadow-card transition-shadow hover:shadow-card-hover"
           >
             <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-brand-primary text-white">
@@ -123,7 +143,7 @@ function ContactPageInner({ initialSubject }: { initialSubject: string }) {
                 پست الکترونیک
               </h2>
               <p className="mt-0.5 truncate text-sm font-bold text-text-primary">
-                {SITE_CONTACT.email}
+                {siteContact.email}
               </p>
               <p className="mt-0.5 text-[11px] text-text-muted">
                 {SITE_CONTACT.emailNote}
@@ -141,7 +161,7 @@ function ContactPageInner({ initialSubject }: { initialSubject: string }) {
                 آدرس دفتر مرکزی
               </h2>
               <p className="mt-0.5 text-xs sm:text-sm font-bold text-text-primary leading-snug">
-                {SITE_CONTACT.address}
+                {siteContact.address}
               </p>
               <p className="mt-0.5 text-[11px] text-text-muted">
                 {SITE_CONTACT.addressNote}
@@ -154,7 +174,12 @@ function ContactPageInner({ initialSubject }: { initialSubject: string }) {
         <section className="grid grid-cols-1 items-stretch gap-5 lg:grid-cols-12 lg:gap-6">
           {/* Map (Right on desktop, below form on mobile) */}
           <div className="order-2 lg:order-1 lg:col-span-6">
-            <ContactMap />
+            <ContactMap
+              lat={siteContact.mapLat}
+              lng={siteContact.mapLng}
+              cityLabel={siteContact.cityLabel}
+              address={siteContact.address}
+            />
           </div>
 
           {/* Contact Form (Left on desktop, top on mobile) */}
@@ -322,14 +347,16 @@ function ContactPageInner({ initialSubject }: { initialSubject: string }) {
               <p className="mt-1 text-xs sm:text-sm text-text-muted">
                 با ما تماس بگیرید، ما آماده پاسخگویی به شما هستیم.
               </p>
-              <a
-                href={SITE_CONTACT.phoneHref}
-                dir="ltr"
-                className="mt-3.5 inline-flex h-10 items-center justify-center gap-2 rounded-full bg-brand-primary px-6 text-sm font-bold text-white transition-colors hover:bg-brand-dark tabular-nums"
-              >
-                <PhoneIcon className="h-4 w-4" />
-                <span>{SITE_CONTACT.phoneDisplay}</span>
-              </a>
+              {!siteContact.phoneIsPlaceholder && (
+                <a
+                  href={siteContact.phoneHref}
+                  dir="ltr"
+                  className="mt-3.5 inline-flex h-10 items-center justify-center gap-2 rounded-full bg-brand-primary px-6 text-sm font-bold text-white transition-colors hover:bg-brand-dark tabular-nums"
+                >
+                  <PhoneIcon className="h-4 w-4" />
+                  <span>{siteContact.phoneDisplay}</span>
+                </a>
+              )}
             </div>
           </div>
 

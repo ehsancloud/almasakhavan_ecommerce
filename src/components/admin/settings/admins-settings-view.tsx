@@ -23,6 +23,13 @@ import {
 } from "@/lib/admin/settings-store";
 import type { AdminRole } from "@/lib/admin/types";
 import { toCanonicalMobile } from "@/lib/mobile";
+import { IS_LIVE_API } from "@/config/env";
+import {
+  fireLive,
+  isBackendId,
+  liveCreateAdmin,
+  liveUpdateAdmin,
+} from "@/lib/live-mutations";
 
 const ROLE_CARDS: { role: AdminRole; description: string }[] = [
   {
@@ -101,6 +108,17 @@ export function AdminUsersSettingsView() {
           : row,
       );
       store.save(next);
+      if (IS_LIVE_API && isBackendId(editing.id) && password.trim()) {
+        fireLive(
+          "admin password update",
+          liveUpdateAdmin(editing.id, {
+            fullName: fullName.trim(),
+            role,
+            status,
+            password: password.trim(),
+          }),
+        );
+      }
       toast.success(`اطلاعات «${fullName.trim()}» به‌روزرسانی شد.`);
     } else {
       const next: PanelAdminRecord = {
@@ -112,6 +130,23 @@ export function AdminUsersSettingsView() {
         status,
       };
       store.save([next, ...store.value]);
+      if (IS_LIVE_API) {
+        fireLive(
+          "admin create",
+          liveCreateAdmin({
+            fullName: next.fullName,
+            mobile: canonical,
+            role,
+            password: password.trim(),
+          }).then((created) => {
+            store.save(
+              store.readFresh().map((row) =>
+                row.id === next.id ? { ...created, status } : row,
+              ),
+            );
+          }),
+        );
+      }
       toast.success(`مدیر جدید «${fullName.trim()}» افزوده شد.`);
     }
     setModalOpen(false);
@@ -291,6 +326,7 @@ export function AdminUsersSettingsView() {
             <option value="super_admin">مدیر کل</option>
             <option value="writer">نویسنده</option>
             <option value="support">پشتیبان</option>
+            <option value="pos_manager">مدیر حضوری</option>
           </SelectField>
 
           <PasswordField

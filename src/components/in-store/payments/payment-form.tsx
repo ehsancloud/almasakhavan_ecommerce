@@ -480,7 +480,7 @@ function PaymentFormInner({
                     onChange={(event) => setCheckNumber(event.target.value)}
                     hint={
                       partyChecks.length > 0
-                        ? `چک‌های ثبت‌شده برای این طرف حساب: ${partyChecks.map((c) => `#${c.checkNumber}`).join("، ")}`
+                        ? `چک‌های ثبت‌شده برای این طرف حساب: ${partyChecks.map((c) => `#${c.checkNumber.replace(/^#+/, "")}`).join("، ")}`
                         : undefined
                     }
                     className="[&_input]:text-start [&_input]:tabular-nums"

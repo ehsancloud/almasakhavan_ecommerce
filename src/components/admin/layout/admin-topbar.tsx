@@ -24,6 +24,7 @@ import {
 } from "@/lib/admin/permissions";
 import type { AdminRole, AdminUser } from "@/lib/admin/types";
 import { cn } from "@/lib/cn";
+import { IS_LIVE_API } from "@/config/env";
 
 const IS_DEV = process.env.NODE_ENV === "development";
 
@@ -38,7 +39,7 @@ export interface AdminTopbarProps {
  * Sticky admin top bar featuring:
  * - Global role-filtered section search ("جستجو در پنل ...")
  * - "مشاهده سایت" action
- * - "اطلاعات نمونه" badge
+ * - "اطلاعات نمونه" badge (mock mode only; hidden against the live API)
  * - Role-filtered notifications popover with unread indicator dot
  * - Dynamic current user name & role
  * - Dev-only role switcher for rapid Stage 1 RBAC testing
@@ -79,9 +80,12 @@ export function AdminTopbar({ user, onOpenMenu }: AdminTopbarProps) {
 
   const roleNotifications = useMemo(
     () =>
-      MOCK_ADMIN_NOTIFICATIONS.filter((item) =>
-        canPerform(user.role, item.requiredPermission),
-      ),
+      // Live mode has no notifications endpoint yet — never show mock ones.
+      IS_LIVE_API
+        ? []
+        : MOCK_ADMIN_NOTIFICATIONS.filter((item) =>
+            canPerform(user.role, item.requiredPermission),
+          ),
     [user.role],
   );
 
@@ -239,7 +243,7 @@ export function AdminTopbar({ user, onOpenMenu }: AdminTopbarProps) {
                     بخش مجازی مطابق «{query.trim()}» یافت نشد.
                   </p>
                 ) : (
-                  <ul className="max-h-72 overflow-y-auto">
+                  <ul className="panel-scroll panel-scroll-light max-h-72 overflow-y-auto">
                     {searchResults.map((section, index) => (
                       <li key={section.id}>
                         <button
@@ -283,15 +287,17 @@ export function AdminTopbar({ user, onOpenMenu }: AdminTopbarProps) {
 
         {/* Left side (RTL end): Actions, sample badge, dev switcher, notifications, user */}
         <div className="flex shrink-0 items-center gap-2 sm:gap-2.5">
-          <Badge
-            variant="surface"
-            size="sm"
-            className="hidden border-warning-text/15 bg-warning-soft text-warning-text md:inline-flex"
-          >
-            اطلاعات نمونه
-          </Badge>
+          {!IS_LIVE_API && (
+            <Badge
+              variant="surface"
+              size="sm"
+              className="hidden border-warning-text/15 bg-warning-soft text-warning-text md:inline-flex"
+            >
+              اطلاعات نمونه
+            </Badge>
+          )}
 
-          {IS_DEV && (
+          {IS_DEV && !IS_LIVE_API && (
             <div className="hidden items-center gap-1.5 rounded-full border border-dashed border-brand-primary/35 bg-surface-light px-2.5 py-1 xl:flex">
               <span className="text-[10px] font-bold text-brand-dark">دمو:</span>
               <select
@@ -361,7 +367,7 @@ export function AdminTopbar({ user, onOpenMenu }: AdminTopbarProps) {
                     اعلان جدیدی وجود ندارد.
                   </p>
                 ) : (
-                  <ul className="max-h-80 divide-y divide-border-subtle overflow-y-auto">
+                  <ul className="panel-scroll panel-scroll-light max-h-80 divide-y divide-border-subtle overflow-y-auto">
                     {roleNotifications.map((item) => {
                       const isUnread = !item.read && !readIds.includes(item.id);
                       return (

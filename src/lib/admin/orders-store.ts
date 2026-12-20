@@ -1,6 +1,6 @@
 "use client";
 
-import { useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import type {
   AdminOrder,
   AdminOrderItem,
@@ -12,6 +12,14 @@ import { downloadCsvFile } from "@/lib/admin/csv";
 import { formatJalaliDate, formatToman, toPersianDigits } from "@/lib/admin/format";
 import { STORAGE_KEYS } from "@/lib/config/storage-keys";
 import { resolveStatus } from "@/lib/admin/status";
+import { IS_LIVE_API } from "@/config/env";
+import { fetchLiveAdminOrders } from "@/lib/live-api";
+import {
+  fireLive,
+  liveEditOrder,
+  liveEnabled,
+  liveUpdateOrderStatus,
+} from "@/lib/live-mutations";
 
 /**
  * ORDERS MOCK ADAPTER — single seam to replace with `/api/admin/orders`.
@@ -320,7 +328,7 @@ function readOrders(): AdminOrder[] {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return INITIAL_ADMIN_ORDERS;
     const parsed = JSON.parse(raw) as unknown;
-    return Array.isArray(parsed) && parsed.length > 0
+    return Array.isArray(parsed)
       ? (parsed as AdminOrder[])
       : INITIAL_ADMIN_ORDERS;
   } catch {
@@ -370,6 +378,9 @@ export function updateAdminOrderStatus(
   const next = [...current];
   next[index] = updated;
   writeOrders(next);
+  if (liveEnabled()) {
+    fireLive("order status", liveUpdateOrderStatus(code, nextStatus));
+  }
   return updated;
 }
 
@@ -467,6 +478,18 @@ export function updateAdminOrderFull(
   const next = [...current];
   next[index] = updated;
   writeOrders(next);
+  if (liveEnabled()) {
+    fireLive(
+      "order edit",
+      liveEditOrder(code, {
+        status: patch.status,
+        shippingCost: patch.shippingCost,
+        discount: patch.discount,
+        internalNote: patch.internalNote,
+        shippingAddress: patch.shippingAddress,
+      }),
+    );
+  }
   return updated;
 }
 
@@ -516,6 +539,16 @@ export function getOrderStats(items: readonly AdminOrder[]) {
   const count = (list: readonly AdminOrder[], status: AdminOrderStatus) =>
     list.filter((order) => order.status === status).length;
 
+  // Live mode: derive straight from the live-synced list — no sample baseline.
+  if (IS_LIVE_API) {
+    return {
+      total: items.length,
+      pendingReview: count(items, "pending_review"),
+      processing: count(items, "processing"),
+      delivered: count(items, "delivered") + count(items, "completed"),
+    };
+  }
+
   return {
     total: ORDERS_BASELINE.total + (items.length - INITIAL_ADMIN_ORDERS.length),
     pendingReview:
@@ -531,7 +564,9 @@ export function getOrderStats(items: readonly AdminOrder[]) {
 }
 
 export function formatOrderNumber(code: string): string {
-  return `#${toPersianDigits(code)}`;
+  // Backend order numbers already include the leading "#" (e.g. "#10002");
+  // strip any existing hashes so the result always shows a single "#".
+  return `#${toPersianDigits(code.replace(/^#+/, ""))}`;
 }
 
 /**
@@ -540,7 +575,7 @@ export function formatOrderNumber(code: string): string {
 export function exportOrdersCsv(orders: readonly AdminOrder[]) {
   const header = ["شماره سفارش", "نام مشتری", "شماره همراه", "تاریخ", "مبلغ کل", "وضعیت"];
   const rows = orders.map((order) => [
-    `#${order.code}`,
+    `#${order.code.replace(/^#+/, "")}`,
     order.customerName,
     order.customerMobile,
     formatJalaliDate(order.createdAt),
@@ -574,15 +609,53 @@ function getSnapshot(): string {
   }
 }
 
+let lastLiveOrdersSync = 0;
+let liveOrdersSyncInFlight = false;
+let liveOrdersSyncDone = false;
+
+/** Live mode: refresh admin orders from the backend (admin session required). */
+function syncLiveOrders(onDone?: () => void) {
+  if (!IS_LIVE_API) return;
+  if (liveOrdersSyncInFlight) return;
+  if (Date.now() - lastLiveOrdersSync < 30_000) {
+    if (liveOrdersSyncDone) onDone?.();
+    return;
+  }
+  liveOrdersSyncInFlight = true;
+  fetchLiveAdminOrders()
+    .then((orders) => {
+      lastLiveOrdersSync = Date.now();
+      writeOrders(orders);
+    })
+    .catch(() => {
+      // Not signed in as admin or backend unreachable: keep last live list.
+    })
+    .finally(() => {
+      liveOrdersSyncInFlight = false;
+      liveOrdersSyncDone = true;
+      onDone?.();
+    });
+}
+
 export function useAdminOrders(): { orders: AdminOrder[]; ready: boolean } {
+  const [liveReady, setLiveReady] = useState(!IS_LIVE_API || liveOrdersSyncDone);
+  useEffect(() => {
+    syncLiveOrders(() => setLiveReady(true));
+  }, []);
   const raw = useSyncExternalStore(subscribe, getSnapshot, () => SERVER_SNAPSHOT);
+  // Live mode: dashboard/reports must never total sample orders pre-sync.
+  if (IS_LIVE_API && !liveReady) return { orders: [], ready: false };
   try {
     const parsed = JSON.parse(raw) as AdminOrder[];
     return {
-      orders: Array.isArray(parsed) ? parsed : INITIAL_ADMIN_ORDERS,
+      orders: Array.isArray(parsed)
+        ? parsed
+        : IS_LIVE_API
+          ? []
+          : INITIAL_ADMIN_ORDERS,
       ready: true,
     };
   } catch {
-    return { orders: INITIAL_ADMIN_ORDERS, ready: true };
+    return { orders: IS_LIVE_API ? [] : INITIAL_ADMIN_ORDERS, ready: true };
   }
 }

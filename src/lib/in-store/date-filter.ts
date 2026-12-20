@@ -1,3 +1,4 @@
+import { IS_LIVE_API } from "@/config/env";
 import type { InStoreDateRangeKey } from "@/lib/in-store/types";
 
 export const IN_STORE_DATE_RANGE_OPTIONS: {
@@ -20,11 +21,16 @@ const RANGE_MS: Record<Exclude<InStoreDateRangeKey, "all">, number> = {
 
 /**
  * Reference clock aligned with the mock fixtures (۱۴۰۴/۰۹/۲۵) so range filters
- * behave deterministically both in tests and in the browser.
+ * behave deterministically both in tests and in the browser. Live mode uses
+ * the real clock instead — the fixture date would mislabel every real record.
  */
 export const IN_STORE_REFERENCE_TIME = new Date(
   "2025-12-18T12:00:00+03:30",
 ).getTime();
+
+function referenceNow(): number {
+  return IS_LIVE_API ? Date.now() : IN_STORE_REFERENCE_TIME;
+}
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -34,7 +40,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
  */
 export function getDaysUntilDue(
   isoDate: string,
-  referenceMs: number = IN_STORE_REFERENCE_TIME,
+  referenceMs: number = referenceNow(),
 ): number | null {
   const dueMs = new Date(isoDate).getTime();
   if (Number.isNaN(dueMs)) return null;
@@ -49,7 +55,7 @@ export function getDaysUntilDue(
 export function isCheckDueSoon(
   status: string,
   dueDateIso: string,
-  referenceMs: number = IN_STORE_REFERENCE_TIME,
+  referenceMs: number = referenceNow(),
 ): boolean {
   if (status !== "pending") return false;
   const days = getDaysUntilDue(dueDateIso, referenceMs);
@@ -62,7 +68,7 @@ export function isCheckDueSoon(
 export function matchesDateRange(
   isoDate: string,
   range: InStoreDateRangeKey,
-  referenceMs: number = IN_STORE_REFERENCE_TIME,
+  referenceMs: number = referenceNow(),
 ): boolean {
   if (range === "all") return true;
   const timestamp = new Date(isoDate).getTime();

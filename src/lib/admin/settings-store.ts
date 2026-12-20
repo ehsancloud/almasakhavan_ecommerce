@@ -1,7 +1,50 @@
 "use client";
 
-import { useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
+import { IS_LIVE_API } from "@/config/env";
 import { SITE_CONTACT } from "@/data/site";
+import { HOME_BEST_SELLERS_COUNT } from "@/data/home";
+import { toPersianDigits } from "@/lib/format";
+import {
+  fetchLiveAdmins,
+  fetchLiveBanners,
+  fetchLiveCheques,
+  fetchLiveParties,
+  fetchLivePayments,
+  fetchLivePosSettings,
+  fetchLivePurchases,
+  fetchLiveSalesInvoices,
+  fetchLiveSettingsGroup,
+  fetchLiveSocialLinks,
+  fireLive,
+  isBackendId,
+  liveDeleteAdmin,
+  liveEnabled,
+  liveSavePosSettings,
+  liveSaveSettingsGroup,
+  liveSyncBanners,
+  liveSyncCheques,
+  liveSyncHomeSections,
+  liveSyncPageBlocks,
+  liveSyncPayments,
+  liveSyncPosCustomers,
+  liveSyncPosSuppliers,
+  liveSyncPurchases,
+  liveSyncSalesInvoices,
+  liveSyncSocialLinks,
+  liveUpdateAdmin,
+  mapBackendPartyCustomer,
+  mapBackendPartySupplier,
+  withLiveSyncSuppressed,
+} from "@/lib/live-mutations";
+import type {
+  InStoreCheck,
+  InStoreCustomer,
+  InStoreInvoice,
+  InStorePayment,
+  Supplier,
+  WholesalePurchase,
+} from "@/lib/in-store/types";
 import type { AdminStatusKey } from "@/lib/admin/status";
 import type { AdminRole } from "@/lib/admin/types";
 
@@ -143,7 +186,7 @@ export const DEFAULT_HOME_SETTINGS: HomeSettings = {
     {
       id: "best-sellers",
       label: "محصولات پرفروش",
-      description: "نمایش ۴ محصول پرفروش فروشگاه در ردیف نخست",
+      description: `نمایش ${toPersianDigits(HOME_BEST_SELLERS_COUNT)} محصول پرفروش فروشگاه در ردیف نخست`,
       visible: true,
     },
     {
@@ -410,16 +453,246 @@ function readSetting<T>(key: string, fallback: T): T {
 
 export function writeSetting<T>(key: string, value: T) {
   if (typeof window === "undefined") return;
+  const previous = readSetting<T | null>(key, null);
   try {
     window.localStorage.setItem(key, JSON.stringify(value));
   } catch {
     // Ignore storage errors.
   }
   window.dispatchEvent(new Event(`${SETTINGS_EVENT}:${key}`));
+  if (liveEnabled()) {
+    fireLive(`settings sync ${key}`, syncSettingToBackend(key, previous, value));
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Live backend sync (NEXT_PUBLIC_API_MODE=live)                       */
+/* ------------------------------------------------------------------ */
+
+const SETTINGS_GROUP_BY_KEY: Record<string, string> = {
+  almasakhavan_settings_general_v1: "general",
+  almasakhavan_settings_home_v1: "home",
+  almasakhavan_settings_payment_shipping_v1: "payment-shipping",
+  almasakhavan_settings_seo_v1: "seo",
+  almasakhavan_settings_location_v1: "location",
+};
+
+function reconcileArrayItem(
+  key: string,
+  idField: "id" | "code",
+  localId: string,
+  backendId: string,
+) {
+  const current = readSetting<Record<string, unknown>[]>(key, []);
+  if (!Array.isArray(current)) return;
+  withLiveSyncSuppressed(() =>
+    writeSetting(
+      key,
+      current.map((item) =>
+        item[idField] === localId ? { ...item, [idField]: backendId } : item,
+      ),
+    ),
+  );
+}
+
+async function syncSettingToBackend(
+  key: string,
+  previous: unknown,
+  value: unknown,
+): Promise<void> {
+  const group = SETTINGS_GROUP_BY_KEY[key];
+  if (group && value && typeof value === "object" && !Array.isArray(value)) {
+    await liveSaveSettingsGroup(group, value as Record<string, unknown>);
+    if (group === "home") {
+      const sections = (value as HomeSettings).sections;
+      if (Array.isArray(sections)) await liveSyncHomeSections(sections);
+    }
+    return;
+  }
+  switch (key) {
+    case "almasakhavan_settings_social_v1":
+      await liveSyncSocialLinks(value as SocialLinkItem[]);
+      return;
+    case "almasakhavan_settings_banners_v1":
+      await liveSyncBanners(
+        (previous as AdminBannerItem[] | null) ?? [],
+        value as AdminBannerItem[],
+        (localId, backendId) => reconcileArrayItem(key, "id", localId, backendId),
+      );
+      return;
+    case "almasakhavan_settings_pages_v1":
+      await liveSyncPageBlocks(value as EditablePageGroup[]);
+      return;
+    case "almasakhavan_settings_admins_v1": {
+      // Creation (with password) is handled by the admins view; here we sync
+      // edits and removals of backend-backed records.
+      const prev = (previous as PanelAdminRecord[] | null) ?? [];
+      const next = value as PanelAdminRecord[];
+      const nextIds = new Set(next.map((a) => a.id));
+      for (const admin of next) {
+        const before = prev.find((a) => a.id === admin.id);
+        if (
+          before &&
+          isBackendId(admin.id) &&
+          JSON.stringify(before) !== JSON.stringify(admin)
+        ) {
+          await liveUpdateAdmin(admin.id, {
+            fullName: admin.fullName,
+            role: admin.role,
+            status: admin.status,
+          });
+        }
+      }
+      for (const admin of prev) {
+        if (!nextIds.has(admin.id) && isBackendId(admin.id)) {
+          await liveDeleteAdmin(admin.id);
+        }
+      }
+      return;
+    }
+    case "almasakhavan_instore_customers_v1":
+      await liveSyncPosCustomers(
+        (previous as InStoreCustomer[] | null) ?? [],
+        value as InStoreCustomer[],
+        (localId, backendId) => reconcileArrayItem(key, "id", localId, backendId),
+      );
+      return;
+    case "almasakhavan_instore_suppliers_v1":
+      await liveSyncPosSuppliers(
+        (previous as Supplier[] | null) ?? [],
+        value as Supplier[],
+        (localId, backendId) => reconcileArrayItem(key, "id", localId, backendId),
+      );
+      return;
+    case "almasakhavan_instore_invoices_v1":
+      await liveSyncSalesInvoices(
+        (previous as InStoreInvoice[] | null) ?? [],
+        value as InStoreInvoice[],
+        (localCode, backendCode) =>
+          reconcileArrayItem(key, "code", localCode, backendCode),
+      );
+      return;
+    case "almasakhavan_instore_purchases_v1":
+      await liveSyncPurchases(
+        (previous as WholesalePurchase[] | null) ?? [],
+        value as WholesalePurchase[],
+        (localCode, backendCode) =>
+          reconcileArrayItem(key, "code", localCode, backendCode),
+      );
+      return;
+    case "almasakhavan_instore_checks_v1":
+      await liveSyncCheques(
+        (previous as InStoreCheck[] | null) ?? [],
+        value as InStoreCheck[],
+        (localId, backendId) => reconcileArrayItem(key, "id", localId, backendId),
+      );
+      return;
+    case "almasakhavan_instore_payments_v1":
+      await liveSyncPayments(
+        (previous as InStorePayment[] | null) ?? [],
+        value as InStorePayment[],
+        (localCode, backendCode) =>
+          reconcileArrayItem(key, "code", localCode, backendCode),
+      );
+      return;
+    case "almasakhavan_instore_settings_v1":
+      await liveSavePosSettings(value as Record<string, unknown>);
+      return;
+    default:
+      return;
+  }
+}
+
+const liveSettingSyncAt = new Map<string, number>();
+
+/** Live mode: refresh a persisted setting from the backend on mount. */
+function syncSettingFromBackend(storageKey: string, fallback: unknown) {
+  if (!IS_LIVE_API) return;
+  const last = liveSettingSyncAt.get(storageKey) ?? 0;
+  if (Date.now() - last < 30_000) return;
+  liveSettingSyncAt.set(storageKey, Date.now());
+  const write = (value: unknown) => {
+    if (value === null || value === undefined) return;
+    withLiveSyncSuppressed(() => writeSetting(storageKey, value));
+  };
+  const group = SETTINGS_GROUP_BY_KEY[storageKey];
+  const work = (async () => {
+    if (group) {
+      const remote = await fetchLiveSettingsGroup(group);
+      if (remote && fallback && typeof fallback === "object") {
+        const merged: Record<string, unknown> = {
+          ...(fallback as Record<string, unknown>),
+        };
+        for (const field of Object.keys(merged)) {
+          if (remote[field] !== undefined) merged[field] = remote[field];
+        }
+        // Only adopt when the backend actually holds values for this group.
+        if (Object.keys(merged).some((f) => remote[f] !== undefined)) {
+          write(merged);
+        }
+      }
+      return;
+    }
+    switch (storageKey) {
+      case "almasakhavan_settings_social_v1":
+        write(await fetchLiveSocialLinks());
+        return;
+      case "almasakhavan_settings_banners_v1":
+        write(await fetchLiveBanners());
+        return;
+      case "almasakhavan_settings_admins_v1":
+        write(await fetchLiveAdmins());
+        return;
+      case "almasakhavan_instore_customers_v1":
+        write((await fetchLiveParties("CUSTOMER")).map(mapBackendPartyCustomer));
+        return;
+      case "almasakhavan_instore_suppliers_v1":
+        write((await fetchLiveParties("SUPPLIER")).map(mapBackendPartySupplier));
+        return;
+      case "almasakhavan_instore_invoices_v1":
+        write(await fetchLiveSalesInvoices());
+        return;
+      case "almasakhavan_instore_purchases_v1":
+        write(await fetchLivePurchases());
+        return;
+      case "almasakhavan_instore_checks_v1":
+        write(await fetchLiveCheques());
+        return;
+      case "almasakhavan_instore_payments_v1":
+        write(await fetchLivePayments());
+        return;
+      case "almasakhavan_instore_settings_v1": {
+        const remote = await fetchLivePosSettings();
+        if (remote && fallback && typeof fallback === "object") {
+          const merged: Record<string, unknown> = {
+            ...(fallback as Record<string, unknown>),
+          };
+          let adopted = false;
+          for (const field of Object.keys(merged)) {
+            if (remote[field] !== undefined) {
+              merged[field] = remote[field];
+              adopted = true;
+            }
+          }
+          if (adopted) write(merged);
+        }
+        return;
+      }
+      default:
+        return;
+    }
+  })();
+  work.catch(() => {
+    liveSettingSyncAt.delete(storageKey);
+  });
 }
 
 export function usePersistedSetting<T>(storageKey: string, fallback: T) {
   const serializedFallback = JSON.stringify(fallback);
+  useEffect(() => {
+    syncSettingFromBackend(storageKey, fallback);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [storageKey]);
 
   const subscribe = (listener: () => void) => {
     if (typeof window === "undefined") return () => {};

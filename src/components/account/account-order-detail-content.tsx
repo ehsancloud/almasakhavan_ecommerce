@@ -30,8 +30,18 @@ export interface AccountOrderDetailContentProps {
 export function AccountOrderDetailContent({ code }: AccountOrderDetailContentProps) {
   const { user } = useAuth();
   const { orders, ready } = useAccountOrders(user);
-  const normalized = normalizeOrderCode(code).toUpperCase();
-  const order = orders.find((entry) => entry.code.toUpperCase() === normalized) ?? null;
+  // Live codes are numeric ("10004", displayed "#10004"); mock codes are
+  // "AK-…". Compare canonically so both route forms resolve.
+  const canonical = (value: string) =>
+    decodeURIComponent(value).replace(/^#+/, "").toUpperCase();
+  const normalized = canonical(code);
+  const order =
+    orders.find(
+      (entry) =>
+        canonical(entry.code) === normalized ||
+        normalizeOrderCode(entry.code).toUpperCase() ===
+          normalizeOrderCode(code).toUpperCase(),
+    ) ?? null;
 
   if (!user) {
     return <AccountShell breadcrumb={normalized}>{null}</AccountShell>;
@@ -76,7 +86,7 @@ export function AccountOrderDetailContent({ code }: AccountOrderDetailContentPro
   return (
     <AccountShell
       subtitle={ORDER_STATUS_HINTS[order.status]}
-      breadcrumb={order.code}
+      breadcrumb={`#${order.code.replace(/^#+/, "")}`}
       breadcrumbHref="/account/orders"
     >
       <div className="flex flex-col gap-4">
@@ -89,7 +99,7 @@ export function AccountOrderDetailContent({ code }: AccountOrderDetailContentPro
               <div className="flex flex-col">
                 <span className="text-[11px] text-text-muted">شماره سفارش</span>
                 <span dir="ltr" className="text-sm font-bold tabular-nums text-brand-dark">
-                  {order.code}
+                  #{order.code.replace(/^#+/, "")}
                 </span>
               </div>
             </div>

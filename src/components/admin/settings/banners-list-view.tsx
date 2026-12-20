@@ -1,6 +1,6 @@
 "use client";
 
-import Image from "next/image";
+import { SafeImage as Image } from "@/components/ui/safe-image";
 import Link from "next/link";
 import { useState } from "react";
 import { EditIcon, EyeIcon, ImageIcon, PlusIcon } from "@/components/icons";

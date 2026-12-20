@@ -72,15 +72,17 @@ export interface ProductSearchResult {
 export function searchProducts(
   query: string,
   limit = 5,
+  products: readonly CatalogProduct[] = CATALOG_PRODUCTS,
 ): ProductSearchResult[] {
   const phrase = normalizeQuery(query);
   if (!phrase) return [];
   const tokens = tokenize(query);
 
-  return CATALOG_PRODUCTS.map((product) => ({
-    product,
-    score: scoreProduct(product, tokens, phrase),
-  }))
+  return products
+    .map((product) => ({
+      product,
+      score: scoreProduct(product, tokens, phrase),
+    }))
     .filter((item) => item.score > 0)
     .sort((a, b) => b.score - a.score || a.product.salesRank - b.product.salesRank)
     .slice(0, limit);

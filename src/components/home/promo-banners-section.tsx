@@ -1,4 +1,4 @@
-import Image from "next/image";
+import { SafeImage as Image } from "@/components/ui/safe-image";
 import Link from "next/link";
 import { PROMO_BANNERS, type PromoBannerItem } from "@/data/home";
 import { cn } from "@/lib/cn";

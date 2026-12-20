@@ -24,6 +24,11 @@ import { submitPendingReview } from "@/lib/reviews/store";
 import type { UploadOptions, UploadResult } from "@/lib/uploads/service";
 import { uploadFileMock } from "@/lib/uploads/service";
 import { paymentProvider, type PaymentProvider } from "@/lib/payment/provider";
+import {
+  fetchLiveAdminOrders,
+  fetchLiveAdminProducts,
+  fetchLiveShippingMethods,
+} from "@/lib/live-api";
 
 /**
  * UNIFIED DUAL-MODE SERVICE LAYER (Mock | Live).
@@ -141,32 +146,34 @@ const mockUploadsService: UploadsService = {
 /* ------------------------------------------------------------------ */
 
 const liveProductsService: ProductsService = {
-  list: () => apiRequest<AdminProduct[]>("/api/products"),
-  getBySlug: (slug) =>
-    apiRequest<AdminProduct | null>(`/api/products/${encodeURIComponent(slug)}`),
+  list: () => fetchLiveAdminProducts(),
+  getBySlug: async (slug) => {
+    const products = await fetchLiveAdminProducts();
+    return products.find((p) => p.slug === slug || p.id === slug) ?? null;
+  },
 };
 
 const liveShippingService: ShippingService = {
-  listMethods: () => apiRequest<ShippingMethodRecord[]>("/api/shipping-methods"),
+  listMethods: () => fetchLiveShippingMethods(),
 };
 
 const liveCustomersService: CustomersService = {
-  list: () => apiRequest<UnifiedCustomer[]>("/api/customers"),
+  list: () => apiRequest<UnifiedCustomer[]>("/api/v1/customers"),
   upsert: (input) =>
-    apiRequest<{ customer: UnifiedCustomer; merged: boolean }>("/api/customers", {
+    apiRequest<{ customer: UnifiedCustomer; merged: boolean }>("/api/v1/customers", {
       method: "POST",
       body: input,
     }),
 };
 
 const liveOrdersService: OrdersService = {
-  listAdmin: () => apiRequest<AdminOrder[]>("/api/admin/orders"),
+  listAdmin: () => fetchLiveAdminOrders(),
 };
 
 const liveWholesaleService: WholesaleService = {
-  list: () => apiRequest<WholesaleRequest[]>("/api/in-store/wholesale"),
+  list: () => apiRequest<WholesaleRequest[]>("/api/v1/in-store/wholesale-requests"),
   submit: (input) =>
-    apiRequest<WholesaleRequest>("/api/wholesale", {
+    apiRequest<WholesaleRequest>("/api/v1/wholesale-requests", {
       method: "POST",
       body: input,
     }),
@@ -174,7 +181,7 @@ const liveWholesaleService: WholesaleService = {
 
 const liveReviewsService: ReviewsService = {
   submit: (input) =>
-    apiRequest<ProductReviewRecord>("/api/reviews", {
+    apiRequest<ProductReviewRecord>("/api/v1/reviews", {
       method: "POST",
       body: input,
     }),
@@ -184,7 +191,7 @@ const liveUploadsService: UploadsService = {
   async upload(file) {
     const formData = new FormData();
     formData.append("file", file);
-    return apiRequest<UploadResult>("/api/uploads", {
+    return apiRequest<UploadResult>("/api/v1/uploads", {
       method: "POST",
       body: formData,
     });
@@ -194,12 +201,12 @@ const liveUploadsService: UploadsService = {
 const livePaymentProvider: PaymentProvider = {
   id: "zarinpal",
   createPayment: (input) =>
-    apiRequest("/api/payments/zarinpal/create", {
+    apiRequest("/api/v1/payments/zarinpal/create", {
       method: "POST",
       body: input,
     }),
   verifyPayment: (input) =>
-    apiRequest("/api/payments/zarinpal/verify", {
+    apiRequest("/api/v1/payments/zarinpal/verify", {
       method: "POST",
       body: input,
     }),

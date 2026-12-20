@@ -46,6 +46,7 @@ export interface AboutStat {
 
 export interface AboutTeamMember {
   id: string;
+  /** Empty string = no real name yet; UI displays the role only. */
   name: string;
   role: string;
   bio: string;
@@ -318,7 +319,7 @@ export const ABOUT_PAGE: AboutPageData = {
       "ما گروهی کوچک از آدم‌هایی هستیم که پیش از فروش، خودمان مصرف‌کننده‌ی محصولاتمان هستیم.", // PLACEHOLDER
     founder: {
       id: "founder",
-      name: "«نام بنیان‌گذار»", // PLACEHOLDER
+      name: "", // PLACEHOLDER — empty until a real name is supplied; UI shows role only, never a fake name
       role: "بنیان‌گذار و مدیرعامل", // PLACEHOLDER
       bio: "با بیش از دو دهه تجربه در تامین محصولات کشاورزی، مسئول انتخاب منبع و کنترل کیفیت نهایی محصولات است.", // PLACEHOLDER
       initials: "ب.ا", // PLACEHOLDER
@@ -327,7 +328,7 @@ export const ABOUT_PAGE: AboutPageData = {
     members: [
       {
         id: "quality",
-        name: "«نام مسئول کیفیت»", // PLACEHOLDER
+        name: "", // PLACEHOLDER — role-only display
         role: "مسئول کنترل کیفیت", // PLACEHOLDER
         bio: "نظارت بر سورتینگ، نمونه‌برداری و آزمایش هر بچ پیش از بسته‌بندی.", // PLACEHOLDER
         initials: "م.ک", // PLACEHOLDER
@@ -335,7 +336,7 @@ export const ABOUT_PAGE: AboutPageData = {
       },
       {
         id: "sourcing",
-        name: "«نام مسئول تامین»", // PLACEHOLDER
+        name: "", // PLACEHOLDER — role-only display
         role: "مسئول تامین و کشاورزان", // PLACEHOLDER
         bio: "هماهنگی مستقیم با کشاورزان و کارگاه‌های بوجاری در مازندران، گیلان و خراسان.", // PLACEHOLDER
         initials: "م.ت", // PLACEHOLDER
@@ -343,7 +344,7 @@ export const ABOUT_PAGE: AboutPageData = {
       },
       {
         id: "support",
-        name: "«نام مسئول پشتیبانی»", // PLACEHOLDER
+        name: "", // PLACEHOLDER — role-only display
         role: "مسئول تجربه مشتری", // PLACEHOLDER
         bio: "پاسخ‌گویی به سوالات خرید، پیگیری سفارش‌ها و رسیدگی به درخواست‌های مشتریان.", // PLACEHOLDER
         initials: "م.پ", // PLACEHOLDER
@@ -360,19 +361,19 @@ export const ABOUT_PAGE: AboutPageData = {
       {
         id: "t1",
         quote: "برنجش همان عطری را دارد که از کودکی یادم مانده؛ برای غذای مجلسی همیشه از الماس اخوان می‌گیرم.", // PLACEHOLDER
-        name: "«نام مشتری»", // PLACEHOLDER
+        name: "", // PLACEHOLDER — role-only display
         role: "مشتری خانگی — تهران", // PLACEHOLDER
       },
       {
         id: "t2",
         quote: "برای رستوران‌مان ماهانه سفارش می‌دهیم؛ کیفیت یکدست است و ارسال هیچ‌وقت عقب نمی‌افتد.", // PLACEHOLDER
-        name: "«نام مشتری»", // PLACEHOLDER
+        name: "", // PLACEHOLDER — role-only display
         role: "مدیر رستوران — اصفهان", // PLACEHOLDER
       },
       {
         id: "t3",
         quote: "زعفرانش رنگ و عطر واقعی دارد. مشاوره‌ی قبل از خرید هم کمک کرد دقیقاً همان چیزی را بگیرم که می‌خواستم.", // PLACEHOLDER
-        name: "«نام مشتری»", // PLACEHOLDER
+        name: "", // PLACEHOLDER — role-only display
         role: "مشتری خانگی — شیراز", // PLACEHOLDER
       },
     ],

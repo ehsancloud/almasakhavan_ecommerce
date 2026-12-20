@@ -63,7 +63,7 @@ function parseDigits(value: string): number {
 }
 
 function formatPrefixedCode(rawCode: string, prefix: string): string {
-  const numeric = rawCode.replace(/^[A-Za-z-]+/, "");
+  const numeric = rawCode.replace(/^#+/, "").replace(/^[A-Za-z-]+/, "");
   return `${prefix}${numeric || rawCode}`;
 }
 
@@ -173,7 +173,11 @@ function SaleFormInner({
   );
   const [customerSearch, setCustomerSearch] = useState(() => {
     const initialId = existing?.customerId ?? preselectedCustomerId;
-    return customers.find((c) => c.id === initialId)?.fullName ?? "";
+    return (
+      customers.find((c) => c.id === initialId)?.fullName ??
+      existing?.customerName ??
+      ""
+    );
   });
   const [customerDropdownOpen, setCustomerDropdownOpen] = useState(false);
 
@@ -219,8 +223,13 @@ function SaleFormInner({
   }, [customerDropdownOpen]);
 
   const selectedCustomer = useMemo(
-    () => customers.find((c) => c.id === customerId) ?? null,
-    [customers, customerId],
+    () =>
+      customers.find((c) => c.id === customerId) ??
+      (existing
+        ? (customers.find((c) => c.fullName === existing.customerName) ??
+          null)
+        : null),
+    [customers, customerId, existing],
   );
 
   const matchingCustomers = useMemo(() => {
@@ -412,7 +421,15 @@ function SaleFormInner({
       discount,
       total: payable,
       paymentMethod,
-      status: showCheckFields ? "pending" : existing?.status ?? "settled",
+      // Editing never flips settlement status implicitly; only a new
+      // cheque-based invoice starts pending.
+      status: isEdit
+        ? (existing?.status ?? "pending")
+        : showCheckFields
+          ? "pending"
+          : "settled",
+      backendStatus: existing?.backendStatus,
+      paidAmount: existing?.paidAmount,
       note: note.trim(),
     };
 
@@ -455,7 +472,7 @@ function SaleFormInner({
     setIsSaving(false);
     onDone();
     if (createdCheck) {
-      return `فاکتور ${formatInvoiceCode(code)} و چک در انتظار #${toPersianDigits(createdCheck.checkNumber)} ثبت شدند.`;
+      return `فاکتور ${formatInvoiceCode(code)} و چک در انتظار #${toPersianDigits(createdCheck.checkNumber.replace(/^#+/, ""))} ثبت شدند.`;
     }
     return isEdit
       ? `فاکتور ${formatInvoiceCode(code)} با موفقیت ویرایش شد.`
@@ -633,7 +650,15 @@ function SaleFormInner({
                         type="search"
                         autoComplete="off"
                         placeholder="انتخاب یا جستجوی مشتری"
-                        value={customerSearch}
+                        value={
+                          // Prefill from the live party once it arrives,
+                          // without an effect syncing state.
+                          customerId &&
+                          customerSearch === existing?.customerName
+                            ? (customers.find((c) => c.id === customerId)
+                                ?.fullName ?? customerSearch)
+                            : customerSearch
+                        }
                         onFocus={() => setCustomerDropdownOpen(true)}
                         onChange={(event) => {
                           setCustomerSearch(event.target.value);
@@ -725,7 +750,13 @@ function SaleFormInner({
                 title="خلاصه فاکتور"
                 action={
                   <StatusBadge
-                    status={showCheckFields ? "pending" : "settled"}
+                    status={
+                      isEdit && existing
+                        ? existing.status
+                        : showCheckFields
+                          ? "pending"
+                          : "settled"
+                    }
                     size="xs"
                   />
                 }

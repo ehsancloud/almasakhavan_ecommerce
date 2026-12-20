@@ -4,10 +4,20 @@ import { PaymentResultPageSkeleton } from "@/components/skeletons/page-skeletons
 import { PaymentSuccessContent } from "@/components/checkout/payment-result-content";
 import { Footer } from "@/components/layout/footer";
 
-export const metadata: Metadata = {
-  title: "پرداخت موفق",
-  robots: { index: false, follow: false },
-};
+export async function generateMetadata({
+  searchParams,
+}: {
+  searchParams: Promise<{ status?: string }>;
+}): Promise<Metadata> {
+  const { status } = await searchParams;
+  return {
+    title:
+      status === "failed" || status === "canceled" || status === "cancelled"
+        ? "پرداخت ناموفق"
+        : "پرداخت موفق",
+    robots: { index: false, follow: false },
+  };
+}
 
 export default function CheckoutSuccessPage() {
   return (

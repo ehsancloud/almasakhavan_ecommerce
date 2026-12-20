@@ -146,7 +146,7 @@ function MemberAvatar({
       {member.image ? (
         <Image
           src={member.image}
-          alt={member.name}
+          alt={member.name || member.role}
           fill
           sizes={
             size === "lg"
@@ -266,7 +266,7 @@ export function AboutPageContent() {
                 </div>
               </div>
 
-              <div className="relative lg:col-span-5">
+              <div className="relative lg:col-span-5 lg:self-center">
                 <div className="relative aspect-[4/3] w-full overflow-hidden rounded-[26px] border border-white/15 shadow-[0_30px_70px_-20px_rgba(0,0,0,0.65)] sm:rounded-[30px]">
                   <Image
                     src={hero.image}
@@ -309,8 +309,8 @@ export function AboutPageContent() {
           className="mx-auto w-full max-w-7xl px-4 py-14 sm:px-6 sm:py-20 lg:px-10"
         >
           <div className="grid grid-cols-1 items-center gap-8 lg:grid-cols-12 lg:gap-14">
-            <Reveal className="lg:col-span-5" delay={0}>
-              <div className="relative aspect-[4/5] w-full overflow-hidden rounded-[26px] border border-border-subtle bg-surface-light shadow-card sm:rounded-[30px]">
+            <Reveal className="lg:col-span-5 lg:self-center" delay={0}>
+              <div className="relative mx-auto aspect-[4/5] w-full max-w-[460px] overflow-hidden rounded-[26px] border border-border-subtle bg-surface-light shadow-card sm:rounded-[30px] lg:max-h-[560px]">
                 <Image
                   src={story.image}
                   alt={story.imageAlt}
@@ -606,12 +606,15 @@ export function AboutPageContent() {
                     className="aspect-[4/3] sm:aspect-[16/11]"
                   />
                   <div className="flex flex-col gap-2 p-5 sm:p-6">
+                    {/* No real name yet: role-only, never a placeholder name */}
                     <h3 className="text-lg font-bold text-brand-dark">
-                      {team.founder.name}
+                      {team.founder.name || team.founder.role}
                     </h3>
-                    <span className="w-fit rounded-full bg-surface-light px-2.5 py-1 text-[10px] font-bold text-brand-primary">
-                      {team.founder.role}
-                    </span>
+                    {team.founder.name && (
+                      <span className="w-fit rounded-full bg-surface-light px-2.5 py-1 text-[10px] font-bold text-brand-primary">
+                        {team.founder.role}
+                      </span>
+                    )}
                     <p className="text-xs leading-relaxed text-text-muted">
                       {team.founder.bio}
                     </p>
@@ -629,11 +632,13 @@ export function AboutPageContent() {
                       />
                       <div className="flex min-w-0 flex-col gap-1">
                         <h3 className="text-sm font-bold text-brand-dark">
-                          {member.name}
+                          {member.name || member.role}
                         </h3>
-                        <span className="text-[11px] font-bold text-brand-primary">
-                          {member.role}
-                        </span>
+                        {member.name && (
+                          <span className="text-[11px] font-bold text-brand-primary">
+                            {member.role}
+                          </span>
+                        )}
                         <p className="text-[11px] leading-relaxed text-text-muted">
                           {member.bio}
                         </p>
@@ -684,15 +689,23 @@ export function AboutPageContent() {
                         aria-hidden="true"
                         className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-brand-light text-[11px] font-bold text-brand-dark"
                       >
-                        {item.name.replace(/[«»]/g, "").trim().charAt(0)}
+                        {(item.name || item.role).replace(/[«»]/g, "").trim().charAt(0)}
                       </span>
                       <span className="flex min-w-0 flex-col gap-0.5">
-                        <span className="truncate text-[11px] font-bold text-brand-dark">
-                          {item.name}
-                        </span>
-                        <span className="truncate text-[10px] text-text-muted">
-                          {item.role}
-                        </span>
+                        {item.name ? (
+                          <>
+                            <span className="truncate text-[11px] font-bold text-brand-dark">
+                              {item.name}
+                            </span>
+                            <span className="truncate text-[10px] text-text-muted">
+                              {item.role}
+                            </span>
+                          </>
+                        ) : (
+                          <span className="truncate text-[11px] font-bold text-brand-dark">
+                            {item.role}
+                          </span>
+                        )}
                       </span>
                     </figcaption>
                   </figure>

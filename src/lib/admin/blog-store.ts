@@ -1,6 +1,16 @@
 "use client";
 
-import { useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
+import { IS_LIVE_API } from "@/config/env";
+import {
+  fetchLiveAdminBlogPosts,
+  fireLive,
+  isBackendId,
+  liveCreateBlogPost,
+  liveDeleteBlogPost,
+  liveEnabled,
+  liveUpdateBlogPost,
+} from "@/lib/live-mutations";
 import type {
   AdminBlogCategory,
   AdminBlogPost,
@@ -138,7 +148,7 @@ function readPosts(): AdminBlogPost[] {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return INITIAL_ADMIN_BLOG_POSTS;
     const parsed = JSON.parse(raw) as unknown;
-    return Array.isArray(parsed) && parsed.length > 0
+    return Array.isArray(parsed)
       ? (parsed as AdminBlogPost[])
       : INITIAL_ADMIN_BLOG_POSTS;
   } catch {
@@ -174,6 +184,16 @@ export function createAdminBlogPost(
     publishedAt: new Date().toISOString(),
   };
   writePosts([next, ...current]);
+  if (liveEnabled()) {
+    fireLive(
+      "blog create",
+      liveCreateBlogPost(input, authorName).then((created) => {
+        writePosts(
+          readPosts().map((item) => (item.id === next.id ? created : item)),
+        );
+      }),
+    );
+  }
   return next;
 }
 
@@ -197,6 +217,17 @@ export function updateAdminBlogPost(
   const next = [...current];
   next[index] = updated;
   writePosts(next);
+  if (liveEnabled()) {
+    const work = isBackendId(id)
+      ? liveUpdateBlogPost(id, input)
+      : liveCreateBlogPost(input, updated.author);
+    fireLive(
+      "blog update",
+      work.then((saved) => {
+        writePosts(readPosts().map((item) => (item.id === id ? saved : item)));
+      }),
+    );
+  }
   return updated;
 }
 
@@ -205,12 +236,24 @@ export function deleteAdminBlogPost(id: string): boolean {
   const next = current.filter((item) => item.id !== id);
   if (next.length === current.length) return false;
   writePosts(next);
+  if (liveEnabled() && isBackendId(id)) {
+    fireLive("blog delete", liveDeleteBlogPost(id));
+  }
   return true;
 }
 
 export function getBlogStats(items: readonly AdminBlogPost[]) {
   const count = (list: readonly AdminBlogPost[], status: AdminBlogStatus) =>
     list.filter((post) => post.status === status).length;
+
+  if (IS_LIVE_API) {
+    return {
+      total: items.length,
+      published: count(items, "published"),
+      draft: count(items, "draft"),
+      monthlyViews: items.reduce((sum, post) => sum + post.views, 0),
+    };
+  }
 
   return {
     total: BLOG_BASELINE.total + (items.length - INITIAL_ADMIN_BLOG_POSTS.length),
@@ -248,7 +291,19 @@ function getSnapshot(): string {
   }
 }
 
+let lastLiveBlogSync = 0;
+function syncLiveBlog() {
+  if (!IS_LIVE_API || Date.now() - lastLiveBlogSync < 30_000) return;
+  lastLiveBlogSync = Date.now();
+  fetchLiveAdminBlogPosts()
+    .then((posts) => writePosts(posts))
+    .catch(() => {
+      lastLiveBlogSync = 0;
+    });
+}
+
 export function useAdminBlogPosts(): { posts: AdminBlogPost[]; ready: boolean } {
+  useEffect(syncLiveBlog, []);
   const raw = useSyncExternalStore(subscribe, getSnapshot, () => SERVER_SNAPSHOT);
   try {
     const parsed = JSON.parse(raw) as AdminBlogPost[];

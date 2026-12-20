@@ -2,7 +2,7 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { BlogCard } from "@/components/blog/blog-card";
 import {
   ArrowLeftIcon,
@@ -30,40 +30,112 @@ import {
 } from "@/data/blog";
 import { CATALOG_PRODUCTS } from "@/data/products";
 import { cn } from "@/lib/cn";
+import { IS_LIVE_API } from "@/config/env";
+import { fetchLiveBlogPost, fetchLiveBlogPosts } from "@/lib/live-mutations";
+import { fetchLiveProducts } from "@/lib/live-api";
+import type { CatalogProduct } from "@/data/products";
 import { toPersianDigits } from "@/lib/format";
 
 export interface BlogPostContentProps {
   post: BlogPost;
+  /** Related articles from the API (live mode); fixture-derived when absent in mock. */
+  relatedPosts?: BlogPost[];
 }
 
 /**
  * Full SEO-friendly blog article view with Table of Contents, FAQs, related products, and prev/next navigation.
  */
-export function BlogPostContent({ post }: BlogPostContentProps) {
+export function BlogPostContent({
+  post: initialPost,
+  relatedPosts: relatedPostsProp,
+}: BlogPostContentProps) {
+  const [livePost, setLivePost] = useState<BlogPost | null>(null);
+  useEffect(() => {
+    if (!IS_LIVE_API) return;
+    let cancelled = false;
+    fetchLiveBlogPost(initialPost.slug)
+      .then((found) => {
+        if (!cancelled && found) setLivePost(found);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [initialPost.slug]);
+  const post = livePost ?? initialPost;
+  const [liveRelated, setLiveRelated] = useState<BlogPost[] | null>(null);
+  const [liveRelatedProducts, setLiveRelatedProducts] = useState<
+    CatalogProduct[] | null
+  >(null);
+  useEffect(() => {
+    if (!IS_LIVE_API) return;
+    let cancelled = false;
+    if (!relatedPostsProp) {
+      fetchLiveBlogPosts()
+        .then((posts) => {
+          if (cancelled) return;
+          setLiveRelated(
+            [
+              ...posts.filter(
+                (item) =>
+                  item.slug !== initialPost.slug &&
+                  item.category === initialPost.category,
+              ),
+              ...posts.filter(
+                (item) =>
+                  item.slug !== initialPost.slug &&
+                  item.category !== initialPost.category,
+              ),
+            ].slice(0, 2),
+          );
+        })
+        .catch(() => {
+          if (!cancelled) setLiveRelated([]);
+        });
+    }
+    fetchLiveProducts()
+      .then((products) => {
+        if (!cancelled) setLiveRelatedProducts(products.slice(0, 3));
+      })
+      .catch(() => {
+        if (!cancelled) setLiveRelatedProducts([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [initialPost.slug, initialPost.category, relatedPostsProp]);
   const { totalCount } = useCart();
   const [copied, setCopied] = useState(false);
   const [openFaqIndex, setOpenFaqIndex] = useState<number | null>(0);
 
   const categoryLabel = getBlogCategoryLabel(post.category);
-  const currentIndex = BLOG_POSTS.findIndex((item) => item.slug === post.slug);
+  // Prev/next and related come from the fixture list only in mock mode;
+  // live mode uses API articles so sample posts never flash or link out.
+  const currentIndex = IS_LIVE_API
+    ? -1
+    : BLOG_POSTS.findIndex((item) => item.slug === post.slug);
   const prevPost = currentIndex > 0 ? BLOG_POSTS[currentIndex - 1] : null;
   const nextPost =
     currentIndex >= 0 && currentIndex < BLOG_POSTS.length - 1
       ? BLOG_POSTS[currentIndex + 1]
       : null;
 
-  const relatedPosts = [
-    ...BLOG_POSTS.filter(
-      (item) => item.slug !== post.slug && item.category === post.category,
-    ),
-    ...BLOG_POSTS.filter(
-      (item) => item.slug !== post.slug && item.category !== post.category,
-    ),
-  ].slice(0, 2);
+  const relatedPosts = IS_LIVE_API
+    ? (relatedPostsProp ?? liveRelated ?? [])
+    : [
+        ...BLOG_POSTS.filter(
+          (item) => item.slug !== post.slug && item.category === post.category,
+        ),
+        ...BLOG_POSTS.filter(
+          (item) => item.slug !== post.slug && item.category !== post.category,
+        ),
+      ].slice(0, 2);
 
-  const relatedProducts = post.relatedProductIds
-    .map((id) => CATALOG_PRODUCTS.find((p) => p.id === id))
-    .filter((item): item is NonNullable<typeof item> => Boolean(item));
+  const relatedProducts = IS_LIVE_API
+    ? (liveRelatedProducts ?? [])
+    : post.relatedProductIds
+        .map((id) => CATALOG_PRODUCTS.find((p) => p.id === id))
+        .filter((item): item is NonNullable<typeof item> => Boolean(item));
 
   const isCutout = post.image.endsWith(".png");
 

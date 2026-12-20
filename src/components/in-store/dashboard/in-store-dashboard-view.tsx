@@ -2,7 +2,7 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   AlertTriangleIcon,
   ArrowLeftIcon,
@@ -50,6 +50,10 @@ import {
   useWholesaleRequests,
 } from "@/lib/wholesale/store";
 import { cn } from "@/lib/cn";
+import { IS_LIVE_API } from "@/config/env";
+import { fetchPosDashboard } from "@/lib/live-api";
+import { useUnifiedCustomers } from "@/lib/customers/unified-store";
+import { computeCustomerCounts } from "@/lib/customers/customer-counts";
 
 type ChartPeriod = "monthly" | "quarterly";
 
@@ -90,9 +94,11 @@ const lastLoginFormatter = new Intl.DateTimeFormat("fa-IR-u-ca-persian", {
 });
 
 function formatLastLogin(iso?: string): string {
-  if (!iso) return "شنبه ۱۱ آذر ۱۴۰۴، ساعت ۱۵:۳۰";
+  // Sample fallback date is mock-only; live mode shows a dash when unknown.
+  const fallback = IS_LIVE_API ? "—" : "شنبه ۱۱ آذر ۱۴۰۴، ساعت ۱۵:۳۰";
+  if (!iso) return fallback;
   const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return "شنبه ۱۱ آذر ۱۴۰۴، ساعت ۱۵:۳۰";
+  if (Number.isNaN(date.getTime())) return fallback;
   const formatted = lastLoginFormatter.format(date).replace(",", "، ساعت");
   return formatted;
 }
@@ -118,7 +124,13 @@ function DualSalesPaymentsChart({
     ...data.flatMap((d) => [d.sales, d.payments]),
     1,
   );
-  const stepUnit = maxRaw > 60_000_000 ? 20_000_000 : 10_000_000;
+  // Nice axis ceiling by magnitude: a fixed 10M step flattened real
+  // live values (e.g. 320k) against a 0..10M axis.
+  const magnitude = 10 ** Math.floor(Math.log10(maxRaw));
+  const stepUnit =
+    [1, 2, 2.5, 5, 10]
+      .map((m) => m * magnitude)
+      .find((step) => maxRaw / step <= 4) ?? 10 * magnitude;
   const maxVal = Math.ceil(maxRaw / stepUnit) * stepUnit || maxRaw;
 
   const points = data.map((item, idx) => {
@@ -365,9 +377,34 @@ export function InStoreDashboardView() {
   const { value: payments } = useInStorePayments();
   const { value: customers } = useInStoreCustomers();
   const { requests: wholesaleRequests } = useWholesaleRequests();
+  const { customers: unifiedCustomers } = useUnifiedCustomers();
+  // Same customer definition as /in-store/customers and admin panels.
+  const posCustomerCounts = computeCustomerCounts(
+    unifiedCustomers,
+    "in_store",
+  );
   const newWholesaleCount = countNewWholesaleRequests(wholesaleRequests);
 
   const [period, setPeriod] = useState<ChartPeriod>("monthly");
+  const [livePos, setLivePos] = useState<Record<string, unknown> | null>(null);
+
+  useEffect(() => {
+    if (!IS_LIVE_API) return;
+    let cancelled = false;
+    fetchPosDashboard()
+      .then((data) => {
+        if (!cancelled) setLivePos(data);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const liveNum = (key: string): number | null =>
+    livePos && typeof livePos[key] === "number"
+      ? (livePos[key] as number)
+      : null;
 
   const salesStats = useMemo(() => getInStoreSalesStats(invoices), [invoices]);
   const checkStats = useMemo(() => getInStoreCheckStats(checks), [checks]);
@@ -384,8 +421,68 @@ export function InStoreDashboardView() {
     [invoices, customers],
   );
 
-  // Reflect live store deltas on the most recent chart bucket
+  // Live mode: bucket real invoices/payments by Jalali month (or quarter).
+  // Mock mode keeps the sample base series with store deltas on top.
   const dualChartData = useMemo(() => {
+    if (IS_LIVE_API) {
+      const partsFmt = new Intl.DateTimeFormat("en-u-ca-persian-nu-latn", {
+        timeZone: "Asia/Tehran",
+        year: "numeric",
+        month: "numeric",
+      });
+      const monthLabelFmt = new Intl.DateTimeFormat("fa-IR-u-ca-persian", {
+        timeZone: "Asia/Tehran",
+        month: "long",
+      });
+      const quarterLabels = ["بهار", "تابستان", "پاییز", "زمستان"];
+      const buckets = new Map<
+        string,
+        { label: string; sales: number; payments: number }
+      >();
+      const add = (iso: string, amount: number, key: "sales" | "payments") => {
+        const date = new Date(iso);
+        if (Number.isNaN(date.getTime())) return;
+        const parts = Object.fromEntries(
+          partsFmt.formatToParts(date).map((p) => [p.type, p.value]),
+        );
+        const year = parts.year ?? "";
+        const month = Number.parseInt(parts.month ?? "1", 10);
+        const bucketKey =
+          period === "monthly"
+            ? `${year}-${String(month).padStart(2, "0")}`
+            : `${year}-Q${Math.floor((month - 1) / 3)}`;
+        const label =
+          period === "monthly"
+            ? monthLabelFmt.format(date)
+            : (quarterLabels[Math.floor((month - 1) / 3)] ?? "");
+        const bucket = buckets.get(bucketKey) ?? {
+          label,
+          sales: 0,
+          payments: 0,
+        };
+        bucket[key] += amount;
+        buckets.set(bucketKey, bucket);
+      };
+      for (const invoice of invoices) {
+        if (invoice.status !== "cancelled") add(invoice.date, invoice.total, "sales");
+      }
+      for (const payment of payments) {
+        if (
+          payment.direction === "receive_from_customer" &&
+          payment.status === "recorded"
+        ) {
+          add(payment.date, payment.amount, "payments");
+        }
+      }
+      const sorted = [...buckets.entries()]
+        .sort(([a], [b]) => a.localeCompare(b))
+        .slice(-3)
+        .map(([, bucket]) => bucket);
+      return sorted.length > 0
+        ? sorted
+        : [{ label: "اکنون", sales: 0, payments: 0 }];
+    }
+
     const baseInvSum = INITIAL_IN_STORE_INVOICES.reduce((s, i) => s + i.total, 0);
     const basePaySum = INITIAL_IN_STORE_PAYMENTS.reduce((s, p) => s + p.amount, 0);
     const invDelta = invoices.reduce((s, i) => s + i.total, 0) - baseInvSum;
@@ -413,22 +510,26 @@ export function InStoreDashboardView() {
   // Combined recent sales (in-store + wholesale) sorted newest first
   const recentActivity = useMemo(() => {
     const combined = [
-      ...invoices.map((inv) => ({
+      ...invoices
+        .filter((inv) => !IS_LIVE_API || inv.status !== "cancelled")
+        .map((inv) => ({
         key: `sale-${inv.code}`,
         code: inv.code,
         typeLabel: "حضوری" as const,
         total: inv.total,
         date: inv.date,
-        href: `/in-store/sales/${inv.code}/edit`,
-      })),
-      ...purchases.map((pur) => ({
+          href: `/in-store/sales/${inv.code}/edit`,
+        })),
+      ...purchases
+        .filter((pur) => !IS_LIVE_API || pur.status !== "cancelled")
+        .map((pur) => ({
         key: `pur-${pur.code}`,
         code: pur.code,
         typeLabel: "عمده" as const,
         total: pur.total,
         date: pur.date,
-        href: `/in-store/purchases/${pur.code}/edit`,
-      })),
+          href: `/in-store/purchases/${pur.code}/edit`,
+        })),
     ];
     return combined
       .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
@@ -444,15 +545,15 @@ export function InStoreDashboardView() {
       >
         <InStoreStatCard
           title="فروش حضوری امروز"
-          value={salesStats.todaySalesAmount}
+          value={IS_LIVE_API ? salesStats.todaySalesAmount : (liveNum("todaySales") ?? salesStats.todaySalesAmount)}
           unit="تومان"
-          growthLabel="رشد ۱۵٪"
+          growthLabel={IS_LIVE_API ? "امروز" : "رشد ۱۵٪"}
           variant="green"
           icon={<WalletIcon className="h-4.5 w-4.5" />}
         />
         <InStoreStatCard
           title="چک‌های در انتظار"
-          value={checkStats.pendingCount}
+          value={IS_LIVE_API ? checkStats.pendingCount : (liveNum("pendingCheques") ?? checkStats.pendingCount)}
           unit="فقره"
           growthLabel="سررسید نزدیک"
           growthTone="warning"
@@ -461,17 +562,17 @@ export function InStoreDashboardView() {
         />
         <InStoreStatCard
           title="پرداخت‌های امروز"
-          value={paymentStats.todayTotal}
+          value={IS_LIVE_API ? paymentStats.todayTotal : (liveNum("todayPayments") ?? paymentStats.todayTotal)}
           unit="تومان"
-          growthLabel="رشد ۱۲٪"
+          growthLabel={IS_LIVE_API ? "امروز" : "رشد ۱۲٪"}
           variant="blue"
           icon={<CreditCardIcon className="h-4.5 w-4.5" />}
         />
         <InStoreStatCard
-          title="مشتریان فعال"
-          value={customerStats.activeCount}
+          title="مشتریان فعال حضوری"
+          value={IS_LIVE_API ? posCustomerCounts.active : (liveNum("activeCustomers") ?? customerStats.activeCount)}
           unit="نفر"
-          growthLabel="رشد ۸٪"
+          growthLabel={IS_LIVE_API ? "کل (بدون آزمایشی)" : "رشد ۸٪"}
           variant="purple"
           icon={<UsersIcon className="h-4.5 w-4.5" />}
         />
@@ -671,10 +772,12 @@ export function InStoreDashboardView() {
               <WalletIcon className="h-5 w-5" />
             </div>
             <h2 className="mt-4 text-sm font-bold text-brand-dark">
-              مجموع فروش‌ها
+              مجموع فروش حضوری (کل)
             </h2>
             <p className="mt-1 text-xs text-text-muted">
-              مجموع فروش ثبت‌شده در سیستم حضوری
+              {IS_LIVE_API
+                ? `همه فاکتورهای غیرلغوشده سرور (${formatAdminNumber(reportStats.invoiceCount)} فاکتور)؛ فاکتور لغوشده در این مجموع نیست`
+                : "مجموع فروش ثبت‌شده در سیستم حضوری"}
             </p>
           </div>
 
@@ -683,6 +786,14 @@ export function InStoreDashboardView() {
               {formatAdminNumber(reportStats.totalSales)}
             </p>
             <p className="mt-2 text-xs font-bold text-brand-primary">تومان</p>
+            {IS_LIVE_API &&
+              reportStats.totalSales === 0 &&
+              invoices.some((i) => i.status === "cancelled") && (
+                <p className="mt-2 text-[11px] leading-5 text-text-muted">
+                  همه فاکتورهای موجود روی سرور لغو شده‌اند؛ به همین دلیل
+                  مجموع فروش صفر است.
+                </p>
+              )}
           </div>
 
           <Link

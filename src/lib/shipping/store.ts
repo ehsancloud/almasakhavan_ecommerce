@@ -1,7 +1,15 @@
 "use client";
 
-import { useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import { INITIAL_ADMIN_ORDERS } from "@/lib/admin/orders-store";
+import { IS_LIVE_API } from "@/config/env";
+import { fetchLiveShippingMethods } from "@/lib/live-api";
+import {
+  fireLive,
+  liveEnabled,
+  liveSyncShippingMethods,
+  withLiveSyncSuppressed,
+} from "@/lib/live-mutations";
 
 /**
  * DYNAMIC SHIPPING METHODS STORE — single source of truth for D04 / A07.
@@ -78,6 +86,7 @@ export function readShippingMethods(): ShippingMethodRecord[] {
 
 export function writeShippingMethods(methods: ShippingMethodRecord[]) {
   if (typeof window === "undefined") return;
+  const previous = readShippingMethods();
   const normalized = methods.map((m, idx) => ({ ...m, sortOrder: idx }));
   try {
     window.localStorage.setItem(
@@ -88,6 +97,20 @@ export function writeShippingMethods(methods: ShippingMethodRecord[]) {
     // Ignore storage quota errors.
   }
   window.dispatchEvent(new Event(SHIPPING_EVENT));
+  if (liveEnabled()) {
+    fireLive(
+      "shipping methods sync",
+      liveSyncShippingMethods(previous, normalized, (localId, backendId) => {
+        withLiveSyncSuppressed(() =>
+          writeShippingMethods(
+            readShippingMethods().map((m) =>
+              m.id === localId ? { ...m, id: backendId } : m,
+            ),
+          ),
+        );
+      }),
+    );
+  }
 }
 
 export function getEffectiveShippingCost(
@@ -162,6 +185,22 @@ function getShippingSnapshot(): string {
 }
 
 export function useShippingMethods() {
+  useEffect(() => {
+    if (!IS_LIVE_API) return;
+    let cancelled = false;
+    fetchLiveShippingMethods()
+      .then((methods) => {
+        if (!cancelled && methods.length > 0) {
+          withLiveSyncSuppressed(() => writeShippingMethods(methods));
+        }
+      })
+      .catch(() => {
+        // Keep cached/mock methods when backend is unreachable.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
   const raw = useSyncExternalStore(
     subscribeShipping,
     getShippingSnapshot,

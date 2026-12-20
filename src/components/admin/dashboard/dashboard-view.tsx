@@ -2,7 +2,7 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import {
   ArrowLeftIcon,
   BookOpenIcon,
@@ -27,6 +27,7 @@ import { Button } from "@/components/ui/button";
 import { useAdminAuth } from "@/lib/admin/auth";
 import {
   BLOG_CATEGORY_LABELS,
+  getBlogStats,
   useAdminBlogPosts,
 } from "@/lib/admin/blog-store";
 import {
@@ -39,12 +40,29 @@ import {
   formatJalaliDate,
   formatToman,
 } from "@/lib/admin/format";
-import { formatOrderNumber, useAdminOrders } from "@/lib/admin/orders-store";
+import {
+  formatOrderNumber,
+  getOrderStats,
+  useAdminOrders,
+} from "@/lib/admin/orders-store";
 import { DASHBOARD_MODE_LABELS, ROLE_LABELS } from "@/lib/admin/permissions";
 import { getProductStats, useAdminProducts } from "@/lib/admin/products-store";
-import { formatTicketNumber, useAdminTickets } from "@/lib/admin/tickets-store";
+import {
+  formatTicketNumber,
+  getTicketStats,
+  useAdminTickets,
+} from "@/lib/admin/tickets-store";
 import { useDashboardMode } from "@/lib/admin/use-permissions";
 import { cn } from "@/lib/cn";
+import { IS_LIVE_API } from "@/config/env";
+import {
+  fetchAdminDashboardSummary,
+  type AdminDashboardSummary,
+} from "@/lib/live-api";
+import { fetchLiveRecentActivities } from "@/lib/live-mutations";
+import { useUnifiedCustomers } from "@/lib/customers/unified-store";
+import { computeCustomerCounts } from "@/lib/customers/customer-counts";
+import { isPaidAdminOrder } from "@/lib/admin/reports-data";
 
 const ACTIVITY_DOT_CLASS: Record<RecentActivityItem["tone"], string> = {
   primary: "bg-brand-primary",
@@ -144,6 +162,11 @@ function RecentActivitiesCard({
 }) {
   return (
     <AdminCard title="آخرین فعالیت‌ها" subtitle={subtitle}>
+      {activities.length === 0 && (
+        <p className="py-6 text-center text-xs text-text-muted">
+          فعالیتی برای نمایش وجود ندارد.
+        </p>
+      )}
       <ul className="divide-y divide-border-subtle">
         {activities.map((activity) => (
           <li key={activity.id} className="flex items-start gap-3 py-3 first:pt-0 last:pb-0">
@@ -213,7 +236,7 @@ function RecentOrdersTableCard({ readOnly = false }: { readOnly?: boolean }) {
               <tr key={order.code} className="transition-colors hover:bg-background/60">
                 <td className="px-5 py-3.5">
                   <Link
-                    href={`/admin/orders/${order.code}`}
+                    href={`/admin/orders/${order.code.replace(/^#+/, "")}`}
                     className="font-bold tabular-nums text-brand-dark transition-colors hover:text-brand-primary"
                   >
                     {formatOrderNumber(order.code)}
@@ -254,6 +277,43 @@ export function AdminDashboardView() {
   const { products } = useAdminProducts();
   const { posts } = useAdminBlogPosts();
   const { tickets } = useAdminTickets();
+  const { orders } = useAdminOrders();
+  const { customers: unifiedCustomers } = useUnifiedCustomers();
+  const [liveSummary, setLiveSummary] =
+    useState<AdminDashboardSummary | null>(null);
+  const [liveActivities, setLiveActivities] = useState<
+    RecentActivityItem[] | null
+  >(null);
+
+  useEffect(() => {
+    if (!IS_LIVE_API) return;
+    let cancelled = false;
+    fetchLiveRecentActivities()
+      .then((items) => {
+        if (!cancelled && items) {
+          setLiveActivities(
+            items.map((item) => ({ ...item, tone: "primary" as const })),
+          );
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!IS_LIVE_API) return;
+    let cancelled = false;
+    fetchAdminDashboardSummary()
+      .then((summary) => {
+        if (!cancelled) setLiveSummary(summary);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   if (!user) return null;
 
@@ -262,10 +322,58 @@ export function AdminDashboardView() {
     .filter((ticket) => ticket.status !== "completed")
     .slice(0, 4);
   const productStats = getProductStats(products);
+  // Live KPI derivation from live-synced stores; sample figures stay mock-only.
+  const blogStats = getBlogStats(posts);
+  const orderStats = getOrderStats(orders);
+  const ticketStats = getTicketStats(tickets);
+  const tehranDay = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Tehran",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  });
+  const ordersToday = orders.filter(
+    (order) =>
+      tehranDay.format(new Date(order.createdAt)) ===
+      tehranDay.format(new Date()),
+  ).length;
+  // Paid-only (same definition as backend summary + reports): unpaid
+  // pending orders must not inflate the sales KPI fallback.
+  const ordersSalesTotal = orders
+    .filter(isPaidAdminOrder)
+    .reduce((sum, order) => sum + order.total, 0);
+  // Customer counts: same unified source/definitions as the customers
+  // lists. Backend newCustomers30d counts deleted/blocked/test rows
+  // too (dashboard ۱۱ vs list ۹), so it is not displayed.
+  const onlineCustomerCounts = computeCustomerCounts(
+    unifiedCustomers,
+    "online",
+  );
+  // Live best-sellers derive from real order line items; the seeded
+  // salesCount aggregate is mock-only.
+  const liveUnitsByProduct = new Map<string, number>();
+  if (IS_LIVE_API) {
+    for (const order of orders) {
+      if (!isPaidAdminOrder(order)) continue;
+      for (const item of order.items) {
+        const key = item.productId || item.title;
+        liveUnitsByProduct.set(
+          key,
+          (liveUnitsByProduct.get(key) ?? 0) + item.quantity,
+        );
+      }
+    }
+  }
+  const unitsSoldOf = (product: (typeof products)[number]) =>
+    IS_LIVE_API
+      ? (liveUnitsByProduct.get(product.id) ??
+        liveUnitsByProduct.get(product.name) ??
+        0)
+      : product.salesCount;
   const topProducts = [...products]
-    .sort((a, b) => b.salesCount - a.salesCount)
+    .sort((a, b) => unitsSoldOf(b) - unitsSoldOf(a))
     .slice(0, 4);
-  const maxSales = Math.max(...topProducts.map((p) => p.salesCount), 1);
+  const maxSales = Math.max(...topProducts.map((p) => unitsSoldOf(p)), 1);
 
   if (mode === "content") {
     return (
@@ -282,7 +390,7 @@ export function AdminDashboardView() {
         >
           <AdminStatCard
             title="کل نوشته‌ها"
-            value={48}
+            value={IS_LIVE_API ? blogStats.total : 48}
             growthPercent={12}
             progress={76}
             tone="primary"
@@ -290,7 +398,7 @@ export function AdminDashboardView() {
           />
           <AdminStatCard
             title="نوشته‌های منتشر شده"
-            value={39}
+            value={IS_LIVE_API ? blogStats.published : 39}
             growthPercent={8}
             progress={81}
             tone="dark"
@@ -298,7 +406,7 @@ export function AdminDashboardView() {
           />
           <AdminStatCard
             title="پیش‌نویس‌ها"
-            value={9}
+            value={IS_LIVE_API ? blogStats.draft : 9}
             growthPercent={-5}
             progress={32}
             tone="warning"
@@ -306,7 +414,7 @@ export function AdminDashboardView() {
           />
           <AdminStatCard
             title="مجموع بازدید نوشته‌ها"
-            value={14280}
+            value={IS_LIVE_API ? blogStats.monthlyViews : 14280}
             growthPercent={19}
             progress={88}
             tone="info"
@@ -411,7 +519,9 @@ export function AdminDashboardView() {
 
           <div className="xl:col-span-4">
             <RecentActivitiesCard
-              activities={WRITER_ACTIVITIES}
+              activities={
+                IS_LIVE_API ? (liveActivities ?? []) : WRITER_ACTIVITIES
+              }
               subtitle="تغییرات اخیر محتوا و بنرهای سایت"
             />
           </div>
@@ -435,7 +545,7 @@ export function AdminDashboardView() {
         >
           <AdminStatCard
             title="سفارش‌های در حال پردازش"
-            value={42}
+            value={IS_LIVE_API ? orderStats.processing : 42}
             growthPercent={6}
             progress={64}
             tone="warning"
@@ -443,7 +553,7 @@ export function AdminDashboardView() {
           />
           <AdminStatCard
             title="سفارش‌های امروز"
-            value={18}
+            value={IS_LIVE_API ? ordersToday : 18}
             growthPercent={14}
             progress={72}
             tone="primary"
@@ -451,7 +561,7 @@ export function AdminDashboardView() {
           />
           <AdminStatCard
             title="تیکت‌های در انتظار پاسخ"
-            value={7}
+            value={IS_LIVE_API ? ticketStats.pendingReply : 7}
             growthPercent={-12}
             progress={38}
             tone="rose"
@@ -459,7 +569,7 @@ export function AdminDashboardView() {
           />
           <AdminStatCard
             title="تیکت‌های پاسخ داده شده"
-            value={164}
+            value={IS_LIVE_API ? ticketStats.answered : 164}
             growthPercent={11}
             progress={86}
             tone="info"
@@ -553,24 +663,35 @@ export function AdminDashboardView() {
         className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 xl:grid-cols-4 xl:gap-4"
       >
         <AdminStatCard
-          title="تعداد مشتریان"
-          value={2480}
+          title={
+            IS_LIVE_API
+              ? "مشتریان جدید آنلاین (۳۰ روز)"
+              : "تعداد مشتریان"
+          }
+          value={IS_LIVE_API ? onlineCustomerCounts.new30d : 2480}
           growthPercent={14}
           progress={78}
           tone="primary"
           icon={<UsersIcon className="h-5 w-5" />}
         />
         <AdminStatCard
-          title="تعداد سفارشات"
-          value={1275}
+          title={
+            liveSummary ? "سفارش پرداخت‌شده (۳۰ روز)" : "تعداد سفارشات"
+          }
+          value={
+            liveSummary?.orders30d ?? (IS_LIVE_API ? orderStats.total : 1275)
+          }
           growthPercent={11}
           progress={71}
           tone="info"
           icon={<ReceiptIcon className="h-5 w-5" />}
         />
         <AdminStatCard
-          title="کل فروش"
-          value={68950000}
+          title={liveSummary ? "فروش پرداخت‌شده (۳۰ روز)" : "کل فروش"}
+          value={
+            liveSummary?.sales30d ??
+            (IS_LIVE_API ? ordersSalesTotal : 68950000)
+          }
           unit="تومان"
           growthPercent={22}
           progress={86}
@@ -628,7 +749,9 @@ export function AdminDashboardView() {
         </div>
         <div className="xl:col-span-4">
           <RecentActivitiesCard
-            activities={SUPER_ADMIN_ACTIVITIES}
+            activities={
+              liveActivities ?? (IS_LIVE_API ? [] : SUPER_ADMIN_ACTIVITIES)
+            }
             subtitle="رخدادهای لحظه‌ای ثبت‌شده در فروشگاه"
           />
         </div>
@@ -637,7 +760,7 @@ export function AdminDashboardView() {
       {/* Top selling products */}
       <AdminCard
         title="محصولات پرفروش"
-        subtitle="پرفروش‌ترین محصولات فروشگاه بر اساس تعداد فروش ثبت‌شده"
+        subtitle="بر اساس تعداد اقلام سفارش‌های پرداخت‌شده (بدون لغو/بازپرداخت)"
         action={
           <Button
             href="/admin/products"
@@ -651,7 +774,7 @@ export function AdminDashboardView() {
       >
         <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
           {topProducts.map((product) => {
-            const percent = Math.round((product.salesCount / maxSales) * 100);
+            const percent = Math.round((unitsSoldOf(product) / maxSales) * 100);
             const isSvg = product.image.toLowerCase().endsWith(".svg");
             return (
               <Link
@@ -675,7 +798,7 @@ export function AdminDashboardView() {
                       {product.name}
                     </p>
                     <span className="shrink-0 text-[11px] font-bold tabular-nums text-brand-primary">
-                      {formatAdminNumber(product.salesCount)} فروش
+                      {formatAdminNumber(unitsSoldOf(product))} فروش
                     </span>
                   </div>
                   <p className="mt-0.5 text-[11px] text-text-muted">

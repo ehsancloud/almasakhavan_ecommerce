@@ -71,11 +71,11 @@ export function AccountOrdersList({
               <tr key={order.code} className="transition-colors hover:bg-background/70">
                 <td className="px-4 py-3.5">
                   <Link
-                    href={`/account/orders/${order.code}`}
+                    href={`/account/orders/${encodeURIComponent(order.code.replace(/^#+/, ""))}`}
                     dir="ltr"
                     className="font-bold tabular-nums text-brand-dark hover:text-brand-primary"
                   >
-                    {order.code}
+                    #{order.code.replace(/^#+/, "")}
                   </Link>
                   <p className="mt-0.5 text-[10px] text-text-muted">
                     {toPersianDigits(orderItemCount(order))} قلم کالا
@@ -110,7 +110,7 @@ export function AccountOrdersList({
                 </td>
                 <td className="px-4 py-3.5 text-end">
                   <Link
-                    href={`/account/orders/${order.code}`}
+                    href={`/account/orders/${encodeURIComponent(order.code.replace(/^#+/, ""))}`}
                     className="inline-flex items-center gap-1 text-[11px] font-bold text-brand-primary hover:text-brand-dark"
                   >
                     مشاهده
@@ -138,12 +138,12 @@ export function AccountOrdersList({
 function OrderMobileCard({ order }: { order: DemoOrder }) {
   return (
     <Link
-      href={`/account/orders/${order.code}`}
+      href={`/account/orders/${encodeURIComponent(order.code.replace(/^#+/, ""))}`}
       className="flex flex-col gap-3 rounded-[20px] border border-border-subtle bg-white p-3.5 shadow-card transition-colors hover:border-brand-primary/30"
     >
       <div className="flex items-center justify-between gap-3">
         <span dir="ltr" className="text-xs font-bold tabular-nums text-brand-dark">
-          {order.code}
+          #{order.code.replace(/^#+/, "")}
         </span>
         <OrderStatusBadge order={order} />
       </div>

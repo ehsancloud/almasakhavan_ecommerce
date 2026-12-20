@@ -2,6 +2,7 @@
 
 import Image from "next/image";
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import {
   CartIcon,
@@ -14,6 +15,12 @@ import { SearchBox } from "@/components/search/search-box";
 import { PRODUCT_CATEGORIES } from "@/data/home";
 import { cn } from "@/lib/cn";
 import { toPersianDigits } from "@/lib/format";
+import {
+  adminPanelHrefForUser,
+  revalidateLiveSession,
+  useAuth,
+} from "@/lib/auth";
+import { useAdminAuth } from "@/lib/admin/auth";
 
 export interface NavItem {
   label: string;
@@ -61,6 +68,37 @@ export function Header({
   onSearchSubmit,
   className,
 }: HeaderProps) {
+  const { user } = useAuth();
+  const { user: adminUser } = useAdminAuth();
+  // Separate admin session OR an admin identity on the storefront (customer
+  // OTP) session — the latter previously never saw the پنل مدیریت link.
+  const adminPanelHref = adminUser
+    ? adminUser.role === "pos_manager"
+      ? "/in-store"
+      : "/admin"
+    : adminPanelHrefForUser(user);
+  const pathname = usePathname();
+  // Signed-in customers get the account link on every page (cart, checkout,
+  // blog, …), not only where a caller remembered to pass accountHref.
+  const effectiveAccountHref = accountHref ?? (user ? "/account" : undefined);
+
+  // Keep the cached session honest across navigation and tab refocus.
+  useEffect(() => {
+    void revalidateLiveSession();
+  }, [pathname]);
+  useEffect(() => {
+    const onFocus = () => void revalidateLiveSession();
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") void revalidateLiveSession();
+    };
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, []);
+
   const [activePanel, setActivePanel] = useState<ActivePanel>("none");
   const [isScrolled, setIsScrolled] = useState(false);
   const headerRef = useRef<HTMLElement | null>(null);
@@ -128,86 +166,7 @@ export function Header({
         : "text-text-primary hover:bg-surface-light hover:text-brand-dark",
     );
 
-  return (
-    <header
-      ref={headerRef}
-      className={cn(
-        sticky
-          ? cn(
-              "fixed inset-x-0 top-0 z-50 pointer-events-none transition-[padding] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]",
-              isScrolled ? "pt-2.5 sm:pt-3.5" : "pt-5 sm:pt-7",
-            )
-          : "relative z-30 w-full",
-        className,
-      )}
-    >
-      <div
-        className={cn(
-          "relative mx-auto w-full max-w-7xl",
-          sticky && "px-4 sm:px-6 lg:px-10",
-        )}
-      >
-        {/* Desktop Header: Splits at top, merges smoothly into a unified dock on scroll */}
-        <div
-          className={cn(
-            "mx-auto hidden w-full items-center justify-between rounded-full border transition-[max-width,padding,background-color,border-color,box-shadow,gap] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] lg:flex",
-            isScrolled
-              ? "pointer-events-auto max-w-[1080px] gap-2 border-brand-primary/10 bg-white/90 px-3 py-1.5 shadow-[0_14px_40px_-8px_rgba(23,70,21,0.16)] backdrop-blur-xl"
-              : "pointer-events-none max-w-7xl gap-5 border-transparent bg-white/0 px-0 py-0 shadow-none",
-          )}
-        >
-          {/* Right (RTL Start): Logotype */}
-          <Link
-            href="/"
-            className={cn(
-              "pointer-events-auto flex shrink-0 items-center justify-center rounded-full transition-[height,padding,background-color,box-shadow,opacity] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]",
-              isScrolled
-                ? "h-[46px] bg-transparent px-4 shadow-none hover:opacity-80"
-                : "h-[62px] bg-white/95 px-7 shadow-[0_8px_28px_rgba(23,70,21,0.08)] backdrop-blur-md hover:bg-white",
-            )}
-          >
-            <Image
-              src="/logotype.png"
-              alt="الماس اخوان"
-              width={136}
-              height={34}
-              className={cn(
-                "w-auto object-contain transition-[height] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]",
-                isScrolled ? "h-6" : "h-7",
-              )}
-              preload
-            />
-          </Link>
-
-          {/* Left/Center (RTL End): Navigation + Actions */}
-          <div
-            className={cn(
-              "pointer-events-auto flex flex-1 items-center justify-between gap-4 rounded-full transition-[height,max-width,padding,background-color,box-shadow] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]",
-              isScrolled
-                ? "h-[46px] max-w-full bg-transparent ps-2 pe-0 shadow-none"
-                : "h-[62px] max-w-[900px] bg-white/95 ps-4 pe-3 shadow-[0_8px_28px_rgba(23,70,21,0.08)] backdrop-blur-md",
-            )}
-          >
-            {/* DESKTOP_NAV_PLACEHOLDER */}
-            <nav aria-label="منوی اصلی" className="flex items-center gap-1 xl:gap-2">
-              {navItems.map((item) => {
-                const isActive = activePath === item.href;
-                return (
-                  <Link
-                    key={item.href}
-                    href={item.href}
-                    className={cn(
-                      "whitespace-nowrap rounded-full px-3.5 py-2 text-sm transition-colors xl:px-4",
-                      isActive
-                        ? "bg-brand-dark font-bold text-white"
-                        : "font-normal text-text-primary hover:bg-surface-light hover:text-brand-dark",
-                    )}
-                  >
-                    {item.label}
-                  </Link>
-                );
-              })}
-
+  const categoriesDropdown = (
               <div className="relative">
                 <button
                   type="button"
@@ -272,6 +231,125 @@ export function Header({
                   </Link>
                 </div>
               </div>
+  );
+
+  const mobileCategories = (
+            <div className="flex flex-col gap-2 px-2 py-2">
+              <p className="px-2 text-[11px] font-bold text-text-muted">دسته‌بندی محصولات</p>
+              <div className="flex flex-wrap gap-1.5">
+                {PRODUCT_CATEGORIES.map((category) => (
+                  <Link
+                    key={category.id}
+                    href={category.href}
+                    tabIndex={isMenuOpen ? 0 : -1}
+                    onClick={closePanels}
+                    className="rounded-full bg-surface-light px-3 py-1.5 text-[11px] font-bold text-brand-dark transition-colors hover:bg-brand-light"
+                  >
+                    {category.title}
+                  </Link>
+                ))}
+              </div>
+            </div>
+  );
+
+  return (
+    <header
+      ref={headerRef}
+      className={cn(
+        sticky
+          ? cn(
+              "fixed inset-x-0 top-0 z-50 pointer-events-none transition-[padding] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]",
+              isScrolled ? "pt-2.5 sm:pt-3.5" : "pt-5 sm:pt-7",
+            )
+          : "relative z-30 w-full",
+        className,
+      )}
+    >
+      <div
+        className={cn(
+          "relative mx-auto w-full max-w-7xl",
+          sticky && "px-4 sm:px-6 lg:px-10",
+        )}
+      >
+        {/* Desktop Header: Splits at top, merges smoothly into a unified dock on scroll */}
+        <div
+          className={cn(
+            "mx-auto hidden w-full items-center justify-between rounded-full border transition-[max-width,padding,background-color,border-color,box-shadow,gap] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] lg:flex",
+            isScrolled
+              ? "pointer-events-auto max-w-[1080px] gap-2 border-brand-primary/10 bg-white/90 px-3 py-1.5 shadow-[0_14px_40px_-8px_rgba(23,70,21,0.16)] backdrop-blur-xl"
+              : "pointer-events-none max-w-7xl gap-5 border-transparent bg-white/0 px-0 py-0 shadow-none",
+          )}
+        >
+          {/* Right (RTL Start): Logotype */}
+          <Link
+            href="/"
+            className={cn(
+              "pointer-events-auto flex shrink-0 items-center justify-center gap-2.5 rounded-full transition-[height,padding,background-color,box-shadow,opacity] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]",
+              isScrolled
+                ? "h-[46px] bg-transparent px-4 shadow-none hover:opacity-80"
+                : "h-[62px] bg-white/95 px-7 shadow-[0_8px_28px_rgba(23,70,21,0.08)] backdrop-blur-md hover:bg-white",
+            )}
+          >
+            <Image
+              src="/Logo.png"
+              alt=""
+              aria-hidden="true"
+              width={40}
+              height={40}
+              className={cn(
+                "w-auto shrink-0 object-contain transition-[height] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]",
+                isScrolled ? "h-7" : "h-9",
+              )}
+              preload
+            />
+            <Image
+              src="/logotype.png"
+              alt="الماس اخوان"
+              width={136}
+              height={34}
+              className={cn(
+                "w-auto object-contain transition-[height] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]",
+                isScrolled ? "h-6" : "h-7",
+              )}
+              preload
+            />
+          </Link>
+
+          {/* Left/Center (RTL End): Navigation + Actions */}
+          <div
+            className={cn(
+              "pointer-events-auto flex flex-1 items-center justify-between gap-4 rounded-full transition-[height,max-width,padding,background-color,box-shadow] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]",
+              isScrolled
+                ? "h-[46px] max-w-full bg-transparent ps-2 pe-0 shadow-none"
+                : "h-[62px] max-w-[900px] bg-white/95 ps-4 pe-3 shadow-[0_8px_28px_rgba(23,70,21,0.08)] backdrop-blur-md",
+            )}
+          >
+            {/* DESKTOP_NAV_PLACEHOLDER */}
+            <nav aria-label="منوی اصلی" className="flex items-center gap-1 xl:gap-2">
+              {navItems.map((item) => {
+                const isActive = activePath === item.href;
+                return (
+                  <span key={item.href} className="contents">
+                    {/* Categories dropdown sits immediately before Products */}
+                    {item.href === "/products" && categoriesDropdown}
+                  <Link
+                    href={item.href}
+                    className={cn(
+                      "whitespace-nowrap rounded-full px-3.5 py-2 text-sm transition-colors xl:px-4",
+                      isActive
+                        ? "bg-brand-dark font-bold text-white"
+                        : "font-normal text-text-primary hover:bg-surface-light hover:text-brand-dark",
+                    )}
+                  >
+                    {item.label}
+                  </Link>
+                  </span>
+                );
+              })}
+              {/* Fallback when a custom nav has no Products item */}
+              {!navItems.some((item) => item.href === "/products") &&
+                categoriesDropdown}
+
             </nav>
             {/* HEADER_ACTIONS_PLACEHOLDER */}
             <div className="flex shrink-0 items-center gap-2">
@@ -331,9 +409,21 @@ export function Header({
                 </Link>
               )}
 
-              {accountHref ? (
+              {adminPanelHref && (
                 <Link
-                  href={accountHref}
+                  href={adminPanelHref}
+                  className={cn(
+                    "flex shrink-0 items-center gap-1.5 rounded-full border border-brand-primary/30 bg-surface-light px-4 text-sm font-bold text-brand-dark transition-all duration-300 hover:bg-brand-light",
+                    isScrolled ? "h-9" : "h-10",
+                  )}
+                >
+                  پنل مدیریت
+                </Link>
+              )}
+
+              {effectiveAccountHref ? (
+                <Link
+                  href={effectiveAccountHref}
                   aria-label="حساب کاربری"
                   className={cn(
                     "flex shrink-0 items-center gap-1.5 rounded-full bg-brand-primary px-4 text-sm font-bold text-white transition-all duration-300 hover:bg-brand-dark",
@@ -368,7 +458,16 @@ export function Header({
               : "border-transparent bg-white/95 py-2 shadow-[0_8px_24px_rgba(23,70,21,0.08)] backdrop-blur-md",
           )}
         >
-          <Link href="/" className="flex shrink-0 items-center py-1">
+          <Link href="/" className="flex shrink-0 items-center gap-2 py-1">
+            <Image
+              src="/Logo.png"
+              alt=""
+              aria-hidden="true"
+              width={32}
+              height={32}
+              className="h-8 w-auto shrink-0 object-contain"
+              preload
+            />
             <Image
               src="/logotype.png"
               alt="الماس اخوان"
@@ -403,9 +502,9 @@ export function Header({
               <SearchIcon className="h-[19px] w-[19px]" />
             </button>
 
-            {accountHref ? (
+            {effectiveAccountHref ? (
               <Link
-                href={accountHref}
+                href={effectiveAccountHref}
                 aria-label="حساب کاربری"
                 className="flex h-9 w-9 items-center justify-center rounded-full bg-surface-light text-brand-dark"
               >
@@ -479,8 +578,9 @@ export function Header({
               {navItems.map((item) => {
                 const isActive = activePath === item.href;
                 return (
+                  <span key={item.href} className="contents">
+                    {item.href === "/products" && mobileCategories}
                   <Link
-                    key={item.href}
                     href={item.href}
                     tabIndex={isMenuOpen ? 0 : -1}
                     onClick={closePanels}
@@ -493,26 +593,12 @@ export function Header({
                   >
                     {item.label}
                   </Link>
+                  </span>
                 );
               })}
+              {!navItems.some((item) => item.href === "/products") &&
+                mobileCategories}
             </nav>
-
-            <div className="mt-1 flex flex-col gap-2 border-t border-border-subtle pt-2.5">
-              <p className="px-2 text-[11px] font-bold text-text-muted">دسته‌بندی محصولات</p>
-              <div className="flex flex-wrap gap-1.5">
-                {PRODUCT_CATEGORIES.map((category) => (
-                  <Link
-                    key={category.id}
-                    href={category.href}
-                    tabIndex={isMenuOpen ? 0 : -1}
-                    onClick={closePanels}
-                    className="rounded-full bg-surface-light px-3 py-1.5 text-[11px] font-bold text-brand-dark transition-colors hover:bg-brand-light"
-                  >
-                    {category.title}
-                  </Link>
-                ))}
-              </div>
-            </div>
 
             <div className="mt-1 flex flex-col gap-1 border-t border-border-subtle pt-2.5">
               <Link
@@ -540,9 +626,21 @@ export function Header({
                 پیگیری سفارش
               </Link>
 
-              {accountHref ? (
+              {adminPanelHref && (
                 <Link
-                  href={accountHref}
+                  href={adminPanelHref}
+                  tabIndex={isMenuOpen ? 0 : -1}
+                  onClick={closePanels}
+                  className="flex items-center gap-2 rounded-2xl bg-surface-light px-4 py-2.5 text-sm font-bold text-brand-dark transition-colors hover:bg-brand-light"
+                >
+                  <UserIcon className="h-4 w-4" />
+                  پنل مدیریت
+                </Link>
+              )}
+
+              {effectiveAccountHref ? (
+                <Link
+                  href={effectiveAccountHref}
                   tabIndex={isMenuOpen ? 0 : -1}
                   onClick={closePanels}
                   className="flex items-center gap-2 rounded-2xl px-4 py-2.5 text-sm font-bold text-text-primary transition-colors hover:bg-surface-light hover:text-brand-dark"

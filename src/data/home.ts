@@ -1,6 +1,7 @@
 import type { ProductBadgeConfig } from "@/components/product/product-card";
 import {
   CATALOG_PRODUCTS,
+  getBaseWeight,
   getCategoryDisplayName,
   type ProductCategory,
 } from "@/data/products";
@@ -14,11 +15,22 @@ export interface HomeProductItem {
   image: string;
   imageFit?: "cover" | "contain";
   href: string;
-  badge: ProductBadgeConfig;
+  badge?: ProductBadgeConfig;
   /** Default cart weight in grams (falls back to 5000g for legacy rice items). */
   weightGrams?: number;
   category?: ProductCategory;
+  /** Live backend variant for cart/checkout (live mode). */
+  variantId?: string;
+  sku?: string;
+  maxStock?: number;
+  /** False only when stock data says every variant is out of stock. */
+  inStock?: boolean;
 }
+
+/** Single source for the home best-sellers row size: the section slices to
+ * this and the admin home-settings description derives its label from it.
+ * (Desktop grid is 4 columns; live mode previously leaked a 5th card.) */
+export const HOME_BEST_SELLERS_COUNT = 4;
 
 export const BEST_SELLER_PRODUCTS: HomeProductItem[] = [
   {
@@ -198,7 +210,9 @@ export type HomeCategoryFilter = ProductCategory | "all";
 
 /** Converts a catalog product into the lightweight shape used by homepage carousels. */
 function toHomeProduct(product: (typeof CATALOG_PRODUCTS)[number]): HomeProductItem {
-  const defaultWeight = product.weights[0] ?? 1000;
+  // Price is the base-pack (۵ کیلوگرم) price, so the labelled/cart weight
+  // must be the base weight too — not the smallest pack.
+  const defaultWeight = getBaseWeight(product);
   return {
     id: product.id,
     title: product.title,
@@ -263,11 +277,11 @@ export const FOOTER_LINK_GROUPS: FooterLinkGroup[] = [
     links: [
       { label: "ورود به حساب", href: "/login" },
       { label: "پیگیری سفارش", href: "/track" },
-      { label: "راهنمای خرید", href: "/guide" },
-      { label: "پروسه ارسال", href: "/shipping" },
-      { label: "شرایط بازگشت کالا", href: "/returns" },
-      { label: "سوالات متداول", href: "/faq" },
-      { label: "پشتیبانی", href: "/support" },
+      { label: "راهنمای خرید", href: "/blog" },
+      { label: "قوانین و مقررات", href: "/terms" },
+      { label: "حریم خصوصی", href: "/privacy" },
+      { label: "سوالات متداول", href: "/contact" },
+      { label: "پشتیبانی", href: "/contact" },
     ],
   },
   {
@@ -275,8 +289,8 @@ export const FOOTER_LINK_GROUPS: FooterLinkGroup[] = [
     links: [
       { label: "صفحه اصلی", href: "/" },
       { label: "محصولات", href: "/products" },
-      { label: "زعفران", href: "/products?category=saffron" },
-      { label: "چای", href: "/products?category=tea" },
+      { label: "برنج طارم", href: "/products?category=tarom" },
+      { label: "برنج هاشمی", href: "/products?category=hashemi" },
       { label: "فروش ویژه", href: "/products?discount=true" },
       { label: "فروش عمده", href: "/wholesale" },
       { label: "درباره ما", href: "/about" },

@@ -1,6 +1,6 @@
 "use client";
 
-import { useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import {
   buildDemoOrdersForUser,
   normalizeOrderCode,
@@ -10,6 +10,9 @@ import {
 import type { OrderSnapshot } from "@/lib/order";
 import { toCanonicalMobile } from "@/lib/mobile";
 import { findUserByMobile } from "@/lib/auth";
+import { IS_LIVE_API } from "@/config/env";
+import { fetchLiveAccountOrders } from "@/lib/live-api";
+import { liveTrackOrder } from "@/lib/live-mutations";
 
 /**
  * Client-side order store (mock) backing the account panel and guest order tracking.
@@ -115,7 +118,27 @@ export interface AccountOrdersState {
 
 /** Reactive order list for the given account (empty and ready when signed out). */
 export function useAccountOrders(user: AccountUser | null): AccountOrdersState {
+  const [liveOrders, setLiveOrders] = useState<DemoOrder[] | null>(null);
+  const userId = user?.id;
+  useEffect(() => {
+    if (!IS_LIVE_API || !userId) return;
+    let cancelled = false;
+    fetchLiveAccountOrders()
+      .then((orders) => {
+        if (!cancelled) setLiveOrders(orders);
+      })
+      .catch(() => {
+        if (!cancelled) setLiveOrders([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [userId]);
+
   const raw = useSyncExternalStore(subscribe, getOrdersSnapshot, () => "undefined");
+  if (IS_LIVE_API && user !== null) {
+    return { orders: liveOrders ?? [], ready: liveOrders !== null };
+  }
 
   if (raw === "undefined") return { orders: [], ready: false };
   if (user === null) return { orders: [], ready: true };
@@ -249,6 +272,13 @@ export type TrackOutcome =
  * number belong to the same order. Any mismatch yields the same generic "not-found" result.
  */
 export async function trackOrder(orderNumber: string, mobile: string): Promise<TrackOutcome> {
+  if (IS_LIVE_API) {
+    const order = await liveTrackOrder(
+      normalizeOrderCode(orderNumber),
+      toCanonicalMobile(mobile) ?? mobile,
+    );
+    return order ? { status: "found", order } : { status: "not-found" };
+  }
   const retryAfter = trackRateLimitRemaining();
   if (retryAfter > 0) return { status: "rate-limited", retryAfter };
 

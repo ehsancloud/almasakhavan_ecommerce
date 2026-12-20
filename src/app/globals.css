@@ -175,3 +175,56 @@ body {
   color: var(--text-primary);
   font-family: var(--font-sans);
 }
+
+/* Search inputs render our own single clear/close X; hide the native
+   WebKit cancel button so two X icons never appear side by side. */
+input[type="search"]::-webkit-search-cancel-button,
+input[type="search"]::-webkit-search-decoration {
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+/* Consistent thin scrollbar for admin / POS panels (sidebar nav,
+   dropdown lists) instead of the chunky platform default. */
+.panel-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(215, 240, 186, 0.45) transparent;
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
+  scroll-behavior: smooth;
+}
+
+.panel-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.panel-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.panel-scroll::-webkit-scrollbar-thumb {
+  border-radius: 9999px;
+  background: rgba(215, 240, 186, 0.45);
+}
+
+.panel-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(215, 240, 186, 0.7);
+}
+
+/* Light-surface variant for dropdowns/tables inside the panels. */
+.panel-scroll-light {
+  scrollbar-color: rgba(23, 70, 21, 0.28) transparent;
+}
+
+.panel-scroll-light::-webkit-scrollbar-thumb {
+  background: rgba(23, 70, 21, 0.28);
+}
+
+.panel-scroll-light::-webkit-scrollbar-thumb:hover {
+  background: rgba(23, 70, 21, 0.45);
+}
+
+html {
+  scrollbar-gutter: stable;
+}

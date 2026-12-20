@@ -3,7 +3,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   CheckIcon,
   CloseIcon,
@@ -13,7 +13,10 @@ import { Header } from "@/components/layout/header";
 import { ProductCard } from "@/components/product/product-card";
 import { PriceRangeSlider } from "@/components/products/price-range-slider";
 import { ProductsBanner } from "@/components/products/products-banner";
-import { QuickBuySidebar } from "@/components/products/quick-buy-sidebar";
+import {
+  QuickBuySidebar,
+  type GuideSelection,
+} from "@/components/products/quick-buy-sidebar";
 import { Breadcrumb } from "@/components/ui/breadcrumb";
 import { Button } from "@/components/ui/button";
 import {
@@ -44,10 +47,20 @@ import { useCart } from "@/context/cart-context";
 import { cn } from "@/lib/cn";
 import { formatPrice, toPersianDigits } from "@/lib/format";
 import { normalizeQuery } from "@/lib/search";
+import { IS_LIVE_API } from "@/config/env";
+import { fetchLiveProducts } from "@/lib/live-api";
 
 function isValidCategory(value: string | null): value is ProductCategory {
   return isProductCategory(value);
 }
+
+const RICE_CATEGORIES: ProductCategory[] = [
+  "tarom",
+  "hashemi",
+  "sadri",
+  "fajr",
+  "smoked",
+];
 
 interface FilterCheckboxProps {
   label: string;
@@ -131,8 +144,30 @@ function ProductsCatalogContent({
   const filterAnchorRef = useRef<HTMLDivElement | null>(null);
   const gridAnchorRef = useRef<HTMLDivElement | null>(null);
 
+  const [liveCatalog, setLiveCatalog] = useState<CatalogProduct[] | null>(null);
+  const [liveLoadFailed, setLiveLoadFailed] = useState(false);
+  useEffect(() => {
+    if (!IS_LIVE_API) return;
+    let cancelled = false;
+    fetchLiveProducts()
+      .then((products) => {
+        if (!cancelled) setLiveCatalog(products);
+      })
+      .catch(() => {
+        if (!cancelled) setLiveLoadFailed(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   // Merge live admin-created products with static catalog & sync lowest active variant price (D12).
+  const liveLoading = IS_LIVE_API && liveCatalog === null && !liveLoadFailed;
   const allCatalogProducts = useMemo(() => {
+    // Live mode never flashes the sample catalog while loading (or when
+    // the real catalog is empty); only a hard fetch failure falls back.
+    if (IS_LIVE_API && !liveLoadFailed) return liveCatalog ?? [];
+    if (liveCatalog) return liveCatalog;
     const byId = new Map<string, CatalogProduct>();
     for (const p of CATALOG_PRODUCTS) {
       const live = adminProducts.find((a) => a.slug === p.id || a.id === p.id);
@@ -154,7 +189,7 @@ function ProductsCatalogContent({
       }
     }
     return Array.from(byId.values());
-  }, [adminProducts]);
+  }, [adminProducts, liveCatalog, liveLoadFailed]);
 
   const isPriceFiltered = priceRange[0] > PRICE_MIN || priceRange[1] < PRICE_MAX;
 
@@ -253,8 +288,26 @@ function ProductsCatalogContent({
         break;
     }
 
+    // Out-of-stock products always sink below in-stock ones; the chosen
+    // sort remains the order inside each group (Array.sort is stable).
+    const stockRank = (product: CatalogProduct) => {
+      if (product.variants && product.variants.length > 0) {
+        return product.variants.some((v) => v.stock > 0) ? 0 : 1;
+      }
+      const live = adminProducts.find(
+        (a) => a.slug === product.id || a.id === product.id,
+      );
+      if (!live || !live.manageStock) return 0;
+      const activeVars = getActiveVariants(live);
+      return activeVars.length === 0 || activeVars.some((v) => v.stock > 0)
+        ? 0
+        : 1;
+    };
+    sorted.sort((a, b) => stockRank(a) - stockRank(b));
+
     return sorted;
   }, [
+    adminProducts,
     allCatalogProducts,
     selectedCategories,
     selectedQualities,
@@ -275,7 +328,13 @@ function ProductsCatalogContent({
     if (!product) return;
     const live = adminProducts.find((a) => a.slug === product.id || a.id === product.id);
     const activeVars = live ? getActiveVariants(live) : [];
-    const chosenVar = activeVars.find((v) => v.stock > 0) ?? activeVars[0] ?? null;
+    const chosenVar =
+      activeVars.find(
+        (v) => v.weightValue === getBaseWeight(product) && v.stock > 0,
+      ) ??
+      activeVars.find((v) => v.stock > 0) ??
+      activeVars[0] ??
+      null;
     if (chosenVar && live?.manageStock && chosenVar.stock <= 0) return;
 
     setItemQuantity(
@@ -295,10 +354,45 @@ function ProductsCatalogContent({
     );
   };
 
-  const handleOpenFiltersFromGuide = () => {
-    setDesktopFiltersOpen(true);
-    setMobileFiltersOpen(true);
-    filterAnchorRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  const handleGuideSelect = (selection: GuideSelection) => {
+    switch (selection.step) {
+      case "type":
+        setSelectedCategories(
+          selection.value === "rice"
+            ? RICE_CATEGORIES
+            : selection.value === "all"
+              ? []
+              : [selection.value as ProductCategory],
+        );
+        break;
+      case "quality":
+        setSelectedQualities(
+          selection.value === "all"
+            ? []
+            : [selection.value as RiceQuality],
+        );
+        break;
+      case "weight":
+        setSelectedWeights(
+          selection.value === "all" ? [] : [Number(selection.value)],
+        );
+        break;
+      case "budget":
+        setPriceRange(
+          selection.value === "economy"
+            ? [PRICE_MIN, 350000]
+            : selection.value === "mid"
+              ? [350000, 550000]
+              : selection.value === "premium"
+                ? [550000, PRICE_MAX]
+                : [PRICE_MIN, PRICE_MAX],
+        );
+        break;
+    }
+    gridAnchorRef.current?.scrollIntoView({
+      behavior: "smooth",
+      block: "start",
+    });
   };
 
   const handleApplyFilters = () => {
@@ -526,8 +620,9 @@ function ProductsCatalogContent({
                     </div>
 
                     <span className="text-xs text-text-muted">
-                      نمایش {toPersianDigits(filteredProducts.length)} محصول از{" "}
-                      {toPersianDigits(CATALOG_PRODUCTS.length)}
+                      {liveLoading
+                        ? "در حال بارگذاری محصولات…"
+                        : `نمایش ${toPersianDigits(filteredProducts.length)} محصول از ${toPersianDigits(allCatalogProducts.length)}`}
                     </span>
                   </div>
                 </div>
@@ -624,19 +719,32 @@ function ProductsCatalogContent({
 
             {/* Products Grid */}
             <div ref={gridAnchorRef} className="scroll-mt-24">
-              {filteredProducts.length > 0 ? (
+              {liveLoading ? (
+                <div
+                  aria-busy="true"
+                  className="grid grid-cols-2 gap-2.5 sm:gap-4 lg:grid-cols-3 xl:grid-cols-4"
+                >
+                  {[0, 1, 2, 3, 4, 5, 6, 7].map((item) => (
+                    <div
+                      key={item}
+                      className="aspect-[3/4] animate-pulse rounded-[22px] bg-surface-light"
+                    />
+                  ))}
+                </div>
+              ) : filteredProducts.length > 0 ? (
                 <div className="grid grid-cols-2 gap-2.5 sm:gap-4 lg:grid-cols-3 xl:grid-cols-4">
                   {filteredProducts.map((product) => {
                     const live = adminProducts.find(
                       (a) => a.slug === product.id || a.id === product.id,
                     );
                     const activeVars = live ? getActiveVariants(live) : [];
-                    const hasMultiple = activeVars.length > 1;
                     const anyInStock =
-                      !live ||
-                      !live.manageStock ||
-                      activeVars.length === 0 ||
-                      activeVars.some((v) => v.stock > 0);
+                      product.variants && product.variants.length > 0
+                        ? product.variants.some((v) => v.stock > 0)
+                        : !live ||
+                          !live.manageStock ||
+                          activeVars.length === 0 ||
+                          activeVars.some((v) => v.stock > 0);
                     return (
                       <ProductCard
                         key={product.id}
@@ -645,7 +753,7 @@ function ProductsCatalogContent({
                         title={product.title}
                         subtitle={product.subtitle}
                         price={product.price}
-                        pricePrefix={hasMultiple ? "از" : undefined}
+                        unit={formatWeight(getBaseWeight(product))}
                         originalPrice={product.originalPrice}
                         image={product.image}
                         imageFit={product.imageFit ?? "contain"}
@@ -653,7 +761,13 @@ function ProductsCatalogContent({
                         href={product.href}
                         badge={product.badge}
                         inStock={anyInStock}
-                        quantity={quantitiesById[product.id] ?? 0}
+                        quantity={
+                          quantitiesById[
+                            product.variants?.find(
+                              (v) => v.weight === getBaseWeight(product),
+                            )?.id ?? product.id
+                          ] ?? 0
+                        }
                         onQuantityChange={(next) =>
                           handleQuantityChange(product.id, next)
                         }
@@ -664,7 +778,9 @@ function ProductsCatalogContent({
               ) : (
                 <div className="flex flex-col items-center justify-center gap-3 rounded-[26px] border border-border-subtle bg-white px-6 py-14 text-center shadow-card">
                   <p className="text-base font-bold text-brand-dark">
-                    محصولی با فیلترهای انتخاب‌شده پیدا نشد.
+                    {selectedCategories.length === 1 && activeFilterCount === 1
+                      ? `در دسته‌ی «${getCategoryDisplayName(selectedCategories[0])}» هنوز محصولی ثبت نشده است.`
+                      : "محصولی با فیلترهای انتخاب‌شده پیدا نشد."}
                   </p>
                   <p className="text-xs sm:text-sm text-text-muted">
                     فیلترها را تغییر دهید یا تمام فیلترها را پاک کنید تا همه محصولات نمایش داده شوند.
@@ -699,7 +815,7 @@ function ProductsCatalogContent({
           {/* Left Sidebar (Quick-Buy Guide) */}
           <QuickBuySidebar
             recommendedProduct={recommendedProduct}
-            onGuideClick={handleOpenFiltersFromGuide}
+            onGuideSelect={handleGuideSelect}
             className="lg:sticky lg:top-24"
           />
         </div>

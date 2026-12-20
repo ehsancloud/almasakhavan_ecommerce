@@ -1,6 +1,16 @@
 "use client";
 
-import { useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
+import { IS_LIVE_API } from "@/config/env";
+import {
+  fetchLiveWholesaleLeads,
+  fireLive,
+  isBackendId,
+  liveConvertWholesaleLead,
+  liveEnabled,
+  liveSubmitWholesale,
+  liveUpdateWholesaleLead,
+} from "@/lib/live-mutations";
 import { toCanonicalMobile } from "@/lib/mobile";
 
 /**
@@ -159,6 +169,18 @@ export function createWholesaleRequest(
     createdAt: new Date().toISOString(),
   };
   writeWholesaleRequests([next, ...readWholesaleRequests()]);
+  if (liveEnabled()) {
+    fireLive(
+      "wholesale submit",
+      liveSubmitWholesale(input).then((created) => {
+        writeWholesaleRequests(
+          readWholesaleRequests().map((item) =>
+            item.id === next.id ? { ...created, notes: item.notes } : item,
+          ),
+        );
+      }),
+    );
+  }
   return next;
 }
 
@@ -173,6 +195,14 @@ export function updateWholesaleRequestStatus(
   const next = [...current];
   next[idx] = updated;
   writeWholesaleRequests(next);
+  if (liveEnabled() && isBackendId(id)) {
+    fireLive(
+      "wholesale status",
+      status === "converted"
+        ? liveConvertWholesaleLead(id)
+        : liveUpdateWholesaleLead(id, { status }),
+    );
+  }
   return updated;
 }
 
@@ -199,6 +229,14 @@ export function addWholesaleRequestNote(
   const next = [...current];
   next[idx] = updated;
   writeWholesaleRequests(next);
+  if (liveEnabled() && isBackendId(id)) {
+    fireLive(
+      "wholesale note",
+      liveUpdateWholesaleLead(id, {
+        internalNotes: updated.notes.map((n) => n.text).join("\n"),
+      }),
+    );
+  }
   return updated;
 }
 
@@ -217,6 +255,9 @@ export function markWholesaleConverted(
   const next = [...current];
   next[idx] = updated;
   writeWholesaleRequests(next);
+  if (liveEnabled() && isBackendId(id)) {
+    fireLive("wholesale convert", liveConvertWholesaleLead(id));
+  }
   return updated;
 }
 
@@ -250,7 +291,19 @@ function subscribe(listener: () => void) {
 
 const SERVER_SNAPSHOT = JSON.stringify(INITIAL_WHOLESALE_REQUESTS);
 
+let lastLiveWholesaleSync = 0;
+function syncLiveWholesale() {
+  if (!IS_LIVE_API || Date.now() - lastLiveWholesaleSync < 30_000) return;
+  lastLiveWholesaleSync = Date.now();
+  fetchLiveWholesaleLeads()
+    .then((requests) => writeWholesaleRequests(requests))
+    .catch(() => {
+      lastLiveWholesaleSync = 0;
+    });
+}
+
 export function useWholesaleRequests() {
+  useEffect(syncLiveWholesale, []);
   const raw = useSyncExternalStore(
     subscribe,
     () => (typeof window === "undefined" ? SERVER_SNAPSHOT : JSON.stringify(readWholesaleRequests())),

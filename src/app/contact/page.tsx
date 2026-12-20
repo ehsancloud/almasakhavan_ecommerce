@@ -46,7 +46,6 @@ export default function ContactPage() {
       "@type": "Organization",
       name: "الماس اخوان",
       email: SITE_CONTACT.email,
-      telephone: "+98-21-12345678",
       address: {
         "@type": "PostalAddress",
         streetAddress: SITE_CONTACT.address,

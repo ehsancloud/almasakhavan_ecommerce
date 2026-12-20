@@ -1,12 +1,26 @@
 "use client";
 
-import { useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
+import { IS_LIVE_API } from "@/config/env";
+import {
+  fetchLiveAdminCustomers,
+  fireLive,
+  isBackendId,
+  liveCreateCustomerParty,
+  liveEnabled,
+  liveUpdateCustomer,
+} from "@/lib/live-mutations";
 import type {
   AdminCustomer,
   AdminCustomerInput,
   AdminCustomerStatus,
 } from "@/lib/admin/crm-types";
 import { toCanonicalMobile } from "@/lib/mobile";
+import { fetchLiveAdminOrders } from "@/lib/live-api";
+import {
+  computeCustomerCounts,
+  isTestRecord,
+} from "@/lib/customers/customer-counts";
 
 /**
  * CUSTOMERS MOCK ADAPTER — single seam to replace with `/api/admin/customers`.
@@ -171,7 +185,7 @@ function readCustomers(): AdminCustomer[] {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return INITIAL_ADMIN_CUSTOMERS;
     const parsed = JSON.parse(raw) as unknown;
-    return Array.isArray(parsed) && parsed.length > 0
+    return Array.isArray(parsed)
       ? (parsed as AdminCustomer[])
       : INITIAL_ADMIN_CUSTOMERS;
   } catch {
@@ -209,6 +223,10 @@ export function createAdminCustomer(input: AdminCustomerInput): AdminCustomer {
     },
   };
   writeCustomers([next, ...current]);
+  if (liveEnabled()) {
+    // Backend has no admin create-customer endpoint; record a POS party.
+    fireLive("customer create (party)", liveCreateCustomerParty(input));
+  }
   return next;
 }
 
@@ -236,6 +254,14 @@ export function updateAdminCustomer(
   const next = [...current];
   next[index] = updated;
   writeCustomers(next);
+  if (liveEnabled()) {
+    fireLive(
+      "customer update",
+      isBackendId(id)
+        ? liveUpdateCustomer(id, input)
+        : liveCreateCustomerParty(input),
+    );
+  }
   return updated;
 }
 
@@ -245,6 +271,35 @@ export function getCustomerStats(items: readonly AdminCustomer[]) {
   const deltaTotal = items.length - INITIAL_ADMIN_CUSTOMERS.length;
   const deltaActive =
     countByStatus(items, "active") - countByStatus(INITIAL_ADMIN_CUSTOMERS, "active");
+
+  if (IS_LIVE_API) {
+    // Same definitions as every other panel (dedupe by mobile, test
+    // records excluded, blocked in total but never in active).
+    const counts = computeCustomerCounts(
+      items.map((c) => ({
+        id: c.id,
+        fullName: c.fullName,
+        mobile: c.mobile,
+        email: c.email,
+        status: c.status,
+        channels: ["online" as const],
+        createdAt: c.joinedAt,
+      })),
+      "online",
+    );
+    return {
+      total: counts.total,
+      active: counts.active,
+      newCustomers: counts.new30d,
+      repeatRatePercent:
+        items.length === 0
+          ? 0
+          : Math.round(
+              (items.filter((c) => c.orderCount > 1).length / items.length) *
+                100,
+            ),
+    };
+  }
 
   return {
     total: CUSTOMERS_BASELINE.total + deltaTotal,
@@ -278,15 +333,130 @@ function getSnapshot(): string {
   }
 }
 
+let lastLiveCustomersSync = 0;
+let liveCustomersSyncDone = false;
+function syncLiveCustomers(onDone?: () => void) {
+  if (!IS_LIVE_API) return;
+  if (Date.now() - lastLiveCustomersSync < 30_000) {
+    if (liveCustomersSyncDone) onDone?.();
+    return;
+  }
+  lastLiveCustomersSync = Date.now();
+  Promise.allSettled([fetchLiveAdminCustomers(), fetchLiveAdminOrders()])
+    .then(([customersResult, ordersResult]) => {
+      if (customersResult.status !== "fulfilled") {
+        lastLiveCustomersSync = 0;
+        return;
+      }
+      const customers = customersResult.value.filter(
+        (c) => !isTestRecord(c.fullName, c.email),
+      );
+      // Real order customers who never registered (or are missing from
+      // /admin/customers) still belong in the list, keyed by mobile.
+      if (ordersResult.status === "fulfilled") {
+        const byMobile = new Map(
+          customers.map((c) => [toCanonicalMobile(c.mobile) ?? c.mobile, c]),
+        );
+        for (const order of ordersResult.value) {
+          const mobile =
+            toCanonicalMobile(order.customerMobile) ?? order.customerMobile;
+          if (!mobile || isTestRecord(order.customerName)) continue;
+          const existing = byMobile.get(mobile);
+          const orderSpent =
+            order.backendStatus === "CANCELED" ||
+            order.backendStatus === "CANCELLED"
+              ? 0
+              : order.total;
+          if (existing) {
+            existing.orderCount = Math.max(existing.orderCount, 0);
+            if (!existing.lastOrderAt || order.createdAt > existing.lastOrderAt) {
+              existing.lastOrderAt = order.createdAt;
+            }
+          } else {
+            const derived: AdminCustomer = {
+              id: order.customerId || `order-customer-${mobile}`,
+              fullName: order.customerName || "مشتری سفارش",
+              mobile,
+              email: "",
+              joinedAt: order.createdAt,
+              orderCount: 1,
+              totalSpent: orderSpent,
+              lastOrderAt: order.createdAt,
+              status: "active",
+              address: {
+                province: "",
+                city: "",
+                street: order.shippingAddress === "—" ? "" : order.shippingAddress,
+                postalCode: "",
+              },
+            };
+            byMobile.set(mobile, derived);
+            customers.push(derived);
+          }
+        }
+        // Recompute order counts/spend for derived + matched customers
+        // from the orders themselves when the API aggregate is absent.
+        const orderAgg = new Map<string, { count: number; spent: number }>();
+        for (const order of ordersResult.value) {
+          const mobile =
+            toCanonicalMobile(order.customerMobile) ?? order.customerMobile;
+          if (!mobile) continue;
+          const agg = orderAgg.get(mobile) ?? { count: 0, spent: 0 };
+          agg.count += 1;
+          if (
+            order.backendStatus !== "CANCELED" &&
+            order.backendStatus !== "CANCELLED" &&
+            order.backendStatus !== "REFUNDED"
+          ) {
+            agg.spent += order.total;
+          }
+          orderAgg.set(mobile, agg);
+        }
+        for (const customer of customers) {
+          const agg = orderAgg.get(
+            toCanonicalMobile(customer.mobile) ?? customer.mobile,
+          );
+          if (agg) {
+            if (customer.orderCount === 0) customer.orderCount = agg.count;
+            if (customer.totalSpent === 0) customer.totalSpent = agg.spent;
+          }
+        }
+      }
+      writeCustomers(customers);
+    })
+    .catch(() => {
+      lastLiveCustomersSync = 0;
+    })
+    .finally(() => {
+      liveCustomersSyncDone = true;
+      onDone?.();
+    });
+}
+
 export function useAdminCustomers(): { customers: AdminCustomer[]; ready: boolean } {
+  const [liveReady, setLiveReady] = useState(
+    !IS_LIVE_API || liveCustomersSyncDone,
+  );
+  useEffect(() => {
+    syncLiveCustomers(() => setLiveReady(true));
+  }, []);
   const raw = useSyncExternalStore(subscribe, getSnapshot, () => SERVER_SNAPSHOT);
+  // Live mode: never flash seed/sample (or stale test) customers before
+  // the first backend sync lands.
+  if (IS_LIVE_API && !liveReady) return { customers: [], ready: false };
   try {
     const parsed = JSON.parse(raw) as AdminCustomer[];
+    const customers = Array.isArray(parsed) ? parsed : INITIAL_ADMIN_CUSTOMERS;
     return {
-      customers: Array.isArray(parsed) ? parsed : INITIAL_ADMIN_CUSTOMERS,
+      customers: IS_LIVE_API
+        ? customers.filter((c) => !isTestRecord(c.fullName, c.email))
+        : customers,
       ready: true,
     };
   } catch {
-    return { customers: INITIAL_ADMIN_CUSTOMERS, ready: true };
+    return {
+      customers: IS_LIVE_API ? [] : INITIAL_ADMIN_CUSTOMERS,
+      ready: true,
+    };
   }
 }

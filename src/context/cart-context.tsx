@@ -8,6 +8,7 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
+import { IS_LIVE_API } from "@/config/env";
 
 export interface CartItem {
   /** Unique cart-line identifier (for variable products, equals `variantId`). */
@@ -61,8 +62,25 @@ const DEFAULT_CART_ITEMS: CartItem[] = [
   },
 ];
 
+const LIVE_DEFAULT_CART_ITEMS: CartItem[] = [];
+
+function defaultCartItems(): CartItem[] {
+  return IS_LIVE_API ? LIVE_DEFAULT_CART_ITEMS : DEFAULT_CART_ITEMS;
+}
+
+/** In live mode only backend variant lines are valid checkout items. */
+function sanitizeLiveItems(items: CartItem[]): CartItem[] {
+  if (!IS_LIVE_API) return items;
+  return items.filter(
+    (item) =>
+      item.variantId &&
+      item.variantId.length >= 20 &&
+      !/-(1|5|10)kg$/.test(item.variantId),
+  );
+}
+
 let cachedRaw: string | null | undefined;
-let cachedItems: CartItem[] = DEFAULT_CART_ITEMS;
+let cachedItems: CartItem[] = defaultCartItems();
 const listeners = new Set<() => void>();
 
 function emitChange() {
@@ -73,7 +91,7 @@ function emitChange() {
 
 function readSnapshot(): CartItem[] {
   if (typeof window === "undefined") {
-    return DEFAULT_CART_ITEMS;
+    return defaultCartItems();
   }
 
   try {
@@ -84,13 +102,13 @@ function readSnapshot(): CartItem[] {
 
     cachedRaw = raw;
     if (raw === null) {
-      cachedItems = DEFAULT_CART_ITEMS;
+      cachedItems = defaultCartItems();
       return cachedItems;
     }
 
     const parsed = JSON.parse(raw);
     if (Array.isArray(parsed)) {
-      cachedItems = parsed;
+      cachedItems = sanitizeLiveItems(parsed as CartItem[]);
       return cachedItems;
     }
   } catch {
@@ -140,7 +158,7 @@ function subscribe(listener: () => void) {
 }
 
 function getServerSnapshot(): CartItem[] {
-  return DEFAULT_CART_ITEMS;
+  return defaultCartItems();
 }
 
 interface CartContextValue {

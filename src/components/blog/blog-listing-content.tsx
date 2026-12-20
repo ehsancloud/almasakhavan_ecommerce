@@ -2,7 +2,7 @@
 
 import Image from "next/image";
 import { useSearchParams } from "next/navigation";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { BlogCard } from "@/components/blog/blog-card";
 import { BlogSidebar } from "@/components/blog/blog-sidebar";
 import {
@@ -24,6 +24,9 @@ import {
   type BlogSortOption,
 } from "@/data/blog";
 import { cn } from "@/lib/cn";
+import { IS_LIVE_API } from "@/config/env";
+import type { BlogPost } from "@/data/blog";
+import { fetchLiveBlogPosts } from "@/lib/live-mutations";
 import { toPersianDigits } from "@/lib/format";
 
 const POSTS_PER_PAGE = 4;
@@ -41,7 +44,11 @@ function isValidBlogCategory(value: string | null): value is BlogCategorySlug {
 /**
  * Responsive blog listing with top banner, sorting, category filtering, search, and pagination.
  */
-export function BlogListingContent() {
+export function BlogListingContent({
+  initialPosts,
+}: {
+  initialPosts?: BlogPost[];
+}) {
   const searchParams = useSearchParams();
   const paramsKey = searchParams.toString();
 
@@ -50,6 +57,7 @@ export function BlogListingContent() {
       key={paramsKey}
       initialCategory={searchParams.get("category")}
       initialQuery={searchParams.get("q") ?? ""}
+      initialPosts={initialPosts}
     />
   );
 }
@@ -57,9 +65,11 @@ export function BlogListingContent() {
 function BlogListingInner({
   initialCategory,
   initialQuery,
+  initialPosts,
 }: {
   initialCategory: string | null;
   initialQuery: string;
+  initialPosts?: BlogPost[];
 }) {
   const { totalCount } = useCart();
   const [selectedCategory, setSelectedCategory] =
@@ -69,12 +79,33 @@ function BlogListingInner({
   const [sortBy, setSortBy] = useState<BlogSortOption>("newest");
   const [searchQuery, setSearchQuery] = useState(initialQuery);
   const [currentPage, setCurrentPage] = useState(1);
+  const [livePosts, setLivePosts] = useState<BlogPost[] | null>(
+    IS_LIVE_API ? (initialPosts ?? []) : null,
+  );
+  useEffect(() => {
+    if (!IS_LIVE_API) return;
+    let cancelled = false;
+    fetchLiveBlogPosts()
+      .then((posts) => {
+        if (!cancelled) setLivePosts(posts);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  // Live mode never falls back to sample fixtures (SSR or client);
+  // mock mode keeps them.
+  const sourcePosts = useMemo(
+    () => (IS_LIVE_API ? (livePosts ?? []) : BLOG_POSTS),
+    [livePosts],
+  );
   const listAnchorRef = useRef<HTMLDivElement | null>(null);
 
   const filteredPosts = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
 
-    const matches = BLOG_POSTS.filter((post) => {
+    const matches = sourcePosts.filter((post) => {
       if (selectedCategory && post.category !== selectedCategory) {
         return false;
       }
@@ -102,7 +133,7 @@ function BlogListingInner({
     }
 
     return sorted;
-  }, [selectedCategory, searchQuery, sortBy]);
+  }, [selectedCategory, searchQuery, sortBy, sourcePosts]);
 
   const totalPages = Math.max(1, Math.ceil(filteredPosts.length / POSTS_PER_PAGE));
   const safePage = Math.min(currentPage, totalPages);
@@ -356,6 +387,7 @@ function BlogListingInner({
 
           {/* Left Sidebar */}
           <BlogSidebar
+            posts={sourcePosts}
             selectedCategory={selectedCategory}
             onSelectCategory={handleSelectCategory}
             className="lg:sticky lg:top-24"

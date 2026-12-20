@@ -1,6 +1,16 @@
 "use client";
 
-import { useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
+import { IS_LIVE_API } from "@/config/env";
+import {
+  fetchLiveCoupons,
+  fireLive,
+  isBackendId,
+  liveCreateCoupon,
+  liveDeleteCoupon,
+  liveEnabled,
+  liveUpdateCoupon,
+} from "@/lib/live-mutations";
 import type {
   AdminDiscount,
   AdminDiscountInput,
@@ -132,7 +142,7 @@ function readDiscounts(): AdminDiscount[] {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return INITIAL_ADMIN_DISCOUNTS;
     const parsed = JSON.parse(raw) as unknown;
-    return Array.isArray(parsed) && parsed.length > 0
+    return Array.isArray(parsed)
       ? (parsed as AdminDiscount[])
       : INITIAL_ADMIN_DISCOUNTS;
   } catch {
@@ -167,6 +177,16 @@ export function createAdminDiscount(input: AdminDiscountInput): AdminDiscount {
     status: input.status,
   };
   writeDiscounts([next, ...current]);
+  if (liveEnabled()) {
+    fireLive(
+      "coupon create",
+      liveCreateCoupon(input).then((created) => {
+        writeDiscounts(
+          readDiscounts().map((item) => (item.id === next.id ? created : item)),
+        );
+      }),
+    );
+  }
   return next;
 }
 
@@ -194,6 +214,19 @@ export function updateAdminDiscount(
   const next = [...current];
   next[index] = updated;
   writeDiscounts(next);
+  if (liveEnabled()) {
+    const work = isBackendId(id)
+      ? liveUpdateCoupon(id, input)
+      : liveCreateCoupon(input);
+    fireLive(
+      "coupon update",
+      work.then((saved) => {
+        writeDiscounts(
+          readDiscounts().map((item) => (item.id === id ? saved : item)),
+        );
+      }),
+    );
+  }
   return updated;
 }
 
@@ -202,12 +235,25 @@ export function deleteAdminDiscount(id: string): boolean {
   const next = current.filter((item) => item.id !== id);
   if (next.length === current.length) return false;
   writeDiscounts(next);
+  if (liveEnabled() && isBackendId(id)) {
+    fireLive("coupon delete", liveDeleteCoupon(id));
+  }
   return true;
 }
 
 export function getDiscountStats(items: readonly AdminDiscount[]) {
   const count = (list: readonly AdminDiscount[], status: AdminDiscountStatus) =>
     list.filter((item) => item.status === status).length;
+
+  if (IS_LIVE_API) {
+    return {
+      total: items.length,
+      active: count(items, "active"),
+      monthlyUses: items.reduce((sum, item) => sum + item.usedCount, 0),
+      // Granted amount is not derivable from the coupon list alone.
+      totalGrantedAmount: 0,
+    };
+  }
 
   return {
     total: DISCOUNTS_BASELINE.total + (items.length - INITIAL_ADMIN_DISCOUNTS.length),
@@ -243,7 +289,19 @@ function getSnapshot(): string {
   }
 }
 
+let lastLiveDiscountsSync = 0;
+function syncLiveDiscounts() {
+  if (!IS_LIVE_API || Date.now() - lastLiveDiscountsSync < 30_000) return;
+  lastLiveDiscountsSync = Date.now();
+  fetchLiveCoupons()
+    .then((discounts) => writeDiscounts(discounts))
+    .catch(() => {
+      lastLiveDiscountsSync = 0;
+    });
+}
+
 export function useAdminDiscounts(): { discounts: AdminDiscount[]; ready: boolean } {
+  useEffect(syncLiveDiscounts, []);
   const raw = useSyncExternalStore(subscribe, getSnapshot, () => SERVER_SNAPSHOT);
   try {
     const parsed = JSON.parse(raw) as AdminDiscount[];

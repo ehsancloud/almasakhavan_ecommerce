@@ -14,6 +14,7 @@ import {
   usePersistedSetting,
 } from "@/lib/admin/settings-store";
 import { validateEmail } from "@/lib/auth";
+import { isPlaceholderPhone } from "@/lib/site-contact";
 
 /**
  * 1. General store settings (`super_admin` only).
@@ -112,6 +113,11 @@ export function AdminGeneralSettingsView() {
                 value={form.phone}
                 onChange={(e) => patch("phone", e.target.value)}
                 error={errors.phone}
+                hint={
+                  isPlaceholderPhone(form.phone)
+                    ? "⚠️ این شماره نمونه/جای‌نگهدار است؛ شماره واقعی فروشگاه را وارد کنید تا در سایت نمایش داده شود."
+                    : undefined
+                }
                 className="[&_input]:text-start [&_input]:tabular-nums"
               />
 

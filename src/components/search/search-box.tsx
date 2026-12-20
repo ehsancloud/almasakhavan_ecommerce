@@ -22,6 +22,9 @@ import { PRODUCT_CATEGORY_OPTIONS, getCategoryLabel } from "@/data/products";
 import { buildSearchHref, searchProducts } from "@/lib/search";
 import { cn } from "@/lib/cn";
 import { formatPrice } from "@/lib/format";
+import { IS_LIVE_API } from "@/config/env";
+import { fetchLiveProducts } from "@/lib/live-api";
+import type { CatalogProduct } from "@/data/products";
 
 export type SearchBoxVariant = "header" | "inline" | "hero";
 
@@ -41,6 +44,7 @@ export interface SearchBoxProps {
 }
 
 const QUICK_SEARCHES = ["برنج طارم", "زعفران نگین", "چای سیاه", "برنج هاشمی"];
+const LIVE_QUICK_SEARCHES = ["برنج طارم", "برنج هاشمی", "برنج صدری", "برنج فجر"];
 
 function isSvgSource(src: string) {
   return src.toLowerCase().endsWith(".svg");
@@ -53,7 +57,7 @@ function isSvgSource(src: string) {
 export function SearchBox({
   variant = "header",
   autoFocus = false,
-  placeholder = "جستجوی برنج، زعفران، چای…",
+  placeholder = IS_LIVE_API ? "جستجوی برنج…" : "جستجوی برنج، زعفران، چای…",
   className,
   onSubmit,
   onNavigate,
@@ -76,12 +80,43 @@ export function SearchBox({
   const trimmedQuery = query.trim();
   // Ignore a stale debounced value as soon as the input is cleared.
   const activeQuery = trimmedQuery ? debouncedQuery : "";
+
+  // Live mode searches the real catalog only — sample products/prices must
+  // never flash while the API list is still loading.
+  const [liveProducts, setLiveProducts] = useState<CatalogProduct[] | null>(
+    null,
+  );
+  const [liveLoadFailed, setLiveLoadFailed] = useState(false);
+  useEffect(() => {
+    if (!IS_LIVE_API || !trimmedQuery || liveProducts !== null) return;
+    let cancelled = false;
+    fetchLiveProducts()
+      .then((products) => {
+        if (!cancelled) setLiveProducts(products);
+      })
+      .catch(() => {
+        if (!cancelled) setLiveLoadFailed(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [trimmedQuery, liveProducts]);
+
   const results = useMemo(
-    () => (activeQuery ? searchProducts(activeQuery, maxResults) : []),
-    [activeQuery, maxResults],
+    () =>
+      activeQuery
+        ? searchProducts(
+            activeQuery,
+            maxResults,
+            IS_LIVE_API ? (liveProducts ?? []) : undefined,
+          )
+        : [],
+    [activeQuery, maxResults, liveProducts],
   );
 
-  const isLoading = trimmedQuery !== activeQuery;
+  const isLoading =
+    trimmedQuery !== activeQuery ||
+    (IS_LIVE_API && Boolean(trimmedQuery) && liveProducts === null && !liveLoadFailed);
   const hasResults = results.length > 0;
   const optionCount = hasResults ? results.length + 1 : 0;
   const showDropdown = isOpen && trimmedQuery.length > 0;
@@ -259,22 +294,6 @@ export function SearchBox({
           )}
         />
 
-        {trimmedQuery && !isLoading && (
-          <button
-            type="button"
-            aria-label="پاک کردن جستجو"
-            onClick={() => {
-              setQuery("");
-              setDebouncedQuery("");
-              setHighlightedIndex(-1);
-              inputRef.current?.focus();
-            }}
-            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-text-muted transition-colors hover:bg-surface-light hover:text-text-primary cursor-pointer"
-          >
-            <CloseIcon className="h-3.5 w-3.5" />
-          </button>
-        )}
-
         {variant !== "header" && (
           <button
             type="submit"
@@ -284,11 +303,24 @@ export function SearchBox({
           </button>
         )}
 
-        {showCloseButton && (
+        {/* Single X: clears the query first, then closes the search.
+            (Previously clear + close rendered side by side, plus the
+            native type=search cancel button — see globals.css.) */}
+        {(trimmedQuery || showCloseButton) && (
           <button
             type="button"
-            aria-label="بستن جستجو"
-            onClick={() => onClose?.()}
+            aria-label={trimmedQuery ? "پاک کردن جستجو" : "بستن جستجو"}
+            title={trimmedQuery ? "پاک کردن جستجو" : "بستن جستجو"}
+            onClick={() => {
+              if (trimmedQuery) {
+                setQuery("");
+                setDebouncedQuery("");
+                setHighlightedIndex(-1);
+                inputRef.current?.focus();
+              } else {
+                onClose?.();
+              }
+            }}
             className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-text-muted transition-colors hover:bg-surface-light hover:text-text-primary cursor-pointer"
           >
             <CloseIcon className="h-4 w-4" />
@@ -408,7 +440,11 @@ export function SearchBox({
               </div>
 
               <div className="flex flex-wrap gap-1.5 border-t border-border-subtle px-3 py-2.5">
-                {PRODUCT_CATEGORY_OPTIONS.map((option) => (
+                {PRODUCT_CATEGORY_OPTIONS.filter(
+                  (option) =>
+                    !IS_LIVE_API ||
+                    !["saffron", "tea"].includes(option.value),
+                ).map((option) => (
                   <Link
                     key={option.value}
                     href={`/products?category=${option.value}`}
@@ -442,7 +478,7 @@ export function SearchBox({
           {/* SEARCH_QUICK_CHIPS */}
           {!isLoading && hasResults && (
             <div className="hidden flex-wrap gap-1.5 border-t border-border-subtle px-3 py-2 sm:flex">
-              {QUICK_SEARCHES.filter(
+              {(IS_LIVE_API ? LIVE_QUICK_SEARCHES : QUICK_SEARCHES).filter(
                 (item) => item !== (trimmedQuery || activeQuery),
               )
                 .slice(0, 3)

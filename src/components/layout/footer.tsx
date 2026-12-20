@@ -14,6 +14,9 @@ import {
 } from "@/components/icons";
 import { FOOTER_LINK_GROUPS, type FooterLinkGroup } from "@/data/home";
 import { cn } from "@/lib/cn";
+import { IS_LIVE_API } from "@/config/env";
+import { fireLive, liveSubmitNewsletter } from "@/lib/live-mutations";
+import { useSiteContact } from "@/lib/site-contact";
 
 export interface FooterProps {
   linkGroups?: FooterLinkGroup[];
@@ -34,6 +37,7 @@ export function Footer({
   linkGroups = FOOTER_LINK_GROUPS,
   className,
 }: FooterProps) {
+  const siteContact = useSiteContact();
   const [email, setEmail] = useState("");
   const [subscribed, setSubscribed] = useState(false);
 
@@ -41,6 +45,9 @@ export function Footer({
     e.preventDefault();
     const trimmed = email.trim();
     if (!trimmed) return;
+    if (IS_LIVE_API) {
+      fireLive("newsletter", liveSubmitNewsletter({ email: trimmed }));
+    }
     setSubscribed(true);
     setEmail("");
   };
@@ -79,6 +86,18 @@ export function Footer({
             <p className="mt-2 max-w-[260px] text-xs text-white/75 leading-relaxed">
               با ما، طعم اصیل برنج ایرانی را در سفره‌های خود تجربه کنید.
             </p>
+            <p className="mt-3 text-xs leading-relaxed text-white/75">
+              {siteContact.address}
+            </p>
+            {!siteContact.phoneIsPlaceholder && (
+              <a
+                href={siteContact.phoneHref}
+                dir="ltr"
+                className="mt-1 text-xs font-bold tabular-nums text-white/90 transition-colors hover:text-brand-light"
+              >
+                {siteContact.phoneDisplay}
+              </a>
+            )}
           </div>
 
           {/* Link Groups */}
@@ -196,24 +215,6 @@ export function Footer({
               className="flex h-11 w-11 items-center justify-center rounded-xl bg-white/95 text-brand-primary shadow-xs"
             >
               <ShieldCheckIcon className="h-6 w-6" />
-            </div>
-            <div
-              title="نشان ملی ثبت"
-              className="flex h-11 w-11 items-center justify-center rounded-xl bg-white/95 p-1.5 shadow-xs"
-            >
-              <Image
-                src="/Logo.png"
-                alt="نشان الماس اخوان"
-                width={32}
-                height={32}
-                className="h-7 w-7 object-contain"
-              />
-            </div>
-            <div
-              title="پرداخت امن بانکی"
-              className="flex h-11 px-3 items-center justify-center rounded-xl bg-white/95 text-[11px] font-bold text-brand-dark shadow-xs"
-            >
-              پرداخت امن
             </div>
           </div>
         </div>

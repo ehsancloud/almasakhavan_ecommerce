@@ -3,8 +3,9 @@ import { SITE_CONTACT } from "@/data/site";
 import { cn } from "@/lib/cn";
 
 export interface ContactMapProps {
-  lat?: number;
-  lng?: number;
+  /** Settings coords; null/undefined = derive the pin from `address`. */
+  lat?: number | null;
+  lng?: number | null;
   brandLabel?: string;
   cityLabel?: string;
   address?: string;
@@ -15,16 +16,28 @@ export interface ContactMapProps {
  * Interactive embedded OpenStreetMap card with custom brand pin and directions link.
  */
 export function ContactMap({
-  lat = SITE_CONTACT.mapLat,
-  lng = SITE_CONTACT.mapLng,
+  lat,
+  lng,
   brandLabel = "الماس اخوان",
   cityLabel = SITE_CONTACT.cityLabel,
   address = SITE_CONTACT.address,
   className,
 }: ContactMapProps) {
-  const bbox = `${lng - 0.045},${lat - 0.024},${lng + 0.045},${lat + 0.024}`;
-  const embedUrl = `https://www.openstreetmap.org/export/embed.html?bbox=${encodeURIComponent(bbox)}&layer=mapnik&marker=${lat}%2C${lng}`;
-  const externalMapUrl = `https://www.google.com/maps?q=${lat},${lng}`;
+  // Single source: the settings address. With settings coords the pin is
+  // those coords; without them the embed + directions query the address
+  // itself, so the map can never point at a stale hardcoded location
+  // (previously the static خیابان آزادی ۱۳۲ pin) that contradicts the
+  // address shown next to it.
+  const hasCoords =
+    typeof lat === "number" && typeof lng === "number" && lat !== 0 && lng !== 0;
+  const embedUrl = hasCoords
+    ? `https://www.openstreetmap.org/export/embed.html?bbox=${encodeURIComponent(
+        `${lng - 0.045},${lat - 0.024},${lng + 0.045},${lat + 0.024}`,
+      )}&layer=mapnik&marker=${lat}%2C${lng}`
+    : `https://maps.google.com/maps?q=${encodeURIComponent(address)}&output=embed`;
+  const externalMapUrl = address.trim()
+    ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address)}`
+    : `https://www.google.com/maps?q=${lat},${lng}`;
 
   return (
     <div
@@ -70,8 +83,8 @@ export function ContactMap({
           </span>
           <div className="min-w-0">
             <p className="text-sm font-bold text-brand-dark">ما روی نقشه</p>
-            <p className="truncate text-xs text-text-muted">
-              برای مشاهده مسیر، روی نقشه کلیک کنید.
+            <p className="truncate text-xs text-text-muted" title={address}>
+              {address}
             </p>
           </div>
         </div>

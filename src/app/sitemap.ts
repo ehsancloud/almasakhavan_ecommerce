@@ -2,10 +2,12 @@ import type { MetadataRoute } from "next";
 import { SITE_URL } from "@/app/layout";
 import { BLOG_POSTS } from "@/data/blog";
 import { CATALOG_PRODUCTS } from "@/data/products";
+import { IS_LIVE_API } from "@/config/env";
+import { fetchLiveBlogPostsServer } from "@/lib/blog-live";
 
 const SITE_LAST_MODIFIED = new Date("2026-12-15T00:00:00Z");
 
-export default function sitemap(): MetadataRoute.Sitemap {
+export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const staticRoutes: MetadataRoute.Sitemap = [
     {
       url: SITE_URL,
@@ -78,7 +80,10 @@ export default function sitemap(): MetadataRoute.Sitemap {
     }),
   );
 
-  const blogRoutes: MetadataRoute.Sitemap = BLOG_POSTS.map((post) => ({
+  const blogPosts = IS_LIVE_API
+    ? ((await fetchLiveBlogPostsServer()) ?? [])
+    : BLOG_POSTS;
+  const blogRoutes: MetadataRoute.Sitemap = blogPosts.map((post) => ({
     url: `${SITE_URL}/blog/${post.slug}`,
     lastModified: new Date(post.updatedAtISO),
     changeFrequency: "monthly",

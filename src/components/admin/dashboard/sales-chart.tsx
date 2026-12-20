@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import { AdminCard } from "@/components/admin/ui/fields";
 import {
   SALES_CHART_SERIES,
@@ -9,6 +9,8 @@ import {
 } from "@/lib/admin/dashboard-data";
 import { formatAdminNumber, formatToman, toPersianDigits } from "@/lib/admin/format";
 import { cn } from "@/lib/cn";
+import { IS_LIVE_API } from "@/config/env";
+import { fetchLiveSalesChart, type LiveSalesPoint } from "@/lib/live-mutations";
 
 const VIEW_WIDTH = 720;
 const VIEW_HEIGHT = 250;
@@ -33,8 +35,32 @@ export function AdminSalesChart({ className }: { className?: string }) {
   const gradientId = useId();
   const [range, setRange] = useState<SalesRangeKey>("7d");
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
+  const [livePoints, setLivePoints] = useState<LiveSalesPoint[] | null>(null);
 
-  const points = SALES_CHART_SERIES[range];
+  useEffect(() => {
+    if (!IS_LIVE_API) return;
+    let cancelled = false;
+    fetchLiveSalesChart(range === "3m" ? "6m" : range)
+      .then((points) => {
+        if (!cancelled) setLivePoints(points);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [range]);
+
+  const points = IS_LIVE_API
+    ? livePoints && livePoints.length > 0
+      ? livePoints
+      : // Loading/empty in live mode: flat zero series with the range
+        // labels, never the sample revenue curve.
+        SALES_CHART_SERIES[range].map((point) => ({
+          ...point,
+          revenue: 0,
+          orders: 0,
+        }))
+    : SALES_CHART_SERIES[range];
 
   const chart = useMemo(() => {
     const maxRaw = Math.max(...points.map((p) => p.revenue), 1);

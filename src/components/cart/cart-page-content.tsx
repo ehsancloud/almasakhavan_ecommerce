@@ -16,17 +16,34 @@ import { Header } from "@/components/layout/header";
 import { ProductCard } from "@/components/product/product-card";
 import { Button } from "@/components/ui/button";
 import { HorizontalScrollTrack } from "@/components/ui/horizontal-scroll-track";
+import { useEffect, useRef, useState } from "react";
 import { useCart, type CartItem } from "@/context/cart-context";
 import { formatPrice, toPersianDigits } from "@/lib/format";
+import { formatWeight, getBaseWeight } from "@/data/products";
+import { IS_LIVE_API } from "@/config/env";
+import {
+  fetchLiveProducts,
+  loadAppliedCoupon,
+  saveAppliedCoupon,
+  validateLiveCoupon,
+} from "@/lib/live-api";
+import {
+  getEffectiveShippingCost,
+  useShippingMethods,
+} from "@/lib/shipping/store";
 
 interface RecommendedProduct {
   id: string;
   title: string;
   weightLabel: string;
   price: number;
+  originalPrice?: number;
   rating: number;
   image: string;
   href: string;
+  variantId?: string;
+  sku?: string;
+  maxStock?: number;
 }
 
 const RECOMMENDED_PRODUCTS: RecommendedProduct[] = [
@@ -287,6 +304,132 @@ export function CartPageContent() {
     removeItem,
     clearCart,
   } = useCart();
+  const { activeMethods } = useShippingMethods();
+
+  // Same default checkout picks before an address is known: first active
+  // method without a province/city restriction, with its free threshold.
+  const defaultMethod =
+    activeMethods.find((m) => !m.allowedProvince && !m.allowedCity) ??
+    activeMethods[0] ??
+    null;
+  const shippingCost = defaultMethod
+    ? getEffectiveShippingCost(defaultMethod, subtotal)
+    : null;
+
+  // Live recommendations use the same base-variant (۵ کیلوگرم) pricing as
+  // the catalog cards; the hardcoded list is the mock fallback only.
+  const [liveRecommended, setLiveRecommended] = useState<
+    RecommendedProduct[] | null
+  >(null);
+  useEffect(() => {
+    if (!IS_LIVE_API) return;
+    let cancelled = false;
+    fetchLiveProducts()
+      .then((products) => {
+        if (cancelled || products.length === 0) return;
+        setLiveRecommended(
+          products.slice(0, 8).map((product) => {
+            const baseWeight = getBaseWeight(product);
+            const variant = product.variants?.find(
+              (v) => v.weight === baseWeight,
+            );
+            return {
+              id: product.id,
+              title: product.title,
+              weightLabel: formatWeight(baseWeight),
+              price: variant?.price ?? product.price,
+              originalPrice: variant?.originalPrice ?? product.originalPrice,
+              rating: product.rating,
+              image: product.image,
+              href: product.href,
+              variantId: variant?.id,
+              sku: variant?.sku,
+              maxStock: variant?.stock,
+            };
+          }),
+        );
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  const recommendedProducts = liveRecommended ?? RECOMMENDED_PRODUCTS;
+
+  // Coupon (live mode): validated server-side, handed off to checkout via
+  // sessionStorage, and re-validated whenever the subtotal changes so a
+  // min-order/usage rule can never leave a stale discount on screen.
+  const [couponCode, setCouponCode] = useState("");
+  const [appliedCoupon, setAppliedCoupon] = useState<{
+    code: string; discount: number; freeShipping: boolean;
+  } | null>(null);
+  const [couponMessage, setCouponMessage] = useState<string | null>(null);
+  const [couponOk, setCouponOk] = useState(false);
+  const [couponBusy, setCouponBusy] = useState(false);
+  const couponValidatedSubtotal = useRef<number | null>(null);
+  const couponRestoreAttempted = useRef(false);
+
+  const applyCoupon = async (rawCode: string) => {
+    const code = rawCode.trim();
+    if (!code || subtotal <= 0) return;
+    setCouponCode(code);
+    setCouponBusy(true);
+    setCouponMessage(null);
+    try {
+      const result = await validateLiveCoupon(code, subtotal);
+      if (result.valid) {
+        setAppliedCoupon({ code, discount: result.discount, freeShipping: result.freeShipping });
+        couponValidatedSubtotal.current = subtotal;
+        saveAppliedCoupon(code);
+        setCouponOk(true);
+        setCouponMessage(
+          result.freeShipping
+            ? "کد ارسال رایگان با موفقیت اعمال شد."
+            : `کد تخفیف با موفقیت اعمال شد؛ ${formatPrice(result.discount)} تومان تخفیف.`,
+        );
+      } else {
+        setAppliedCoupon(null);
+        saveAppliedCoupon(null);
+        setCouponOk(false);
+        setCouponMessage(result.message ?? "کد تخفیف معتبر نیست.");
+      }
+    } catch (err) {
+      setAppliedCoupon(null);
+      saveAppliedCoupon(null);
+      setCouponOk(false);
+      setCouponMessage(err instanceof Error ? err.message : "کد تخفیف معتبر نیست.");
+    } finally {
+      setCouponBusy(false);
+    }
+  };
+
+  const removeCoupon = () => {
+    setAppliedCoupon(null);
+    setCouponCode("");
+    setCouponMessage(null);
+    couponValidatedSubtotal.current = null;
+    saveAppliedCoupon(null);
+  };
+
+  // Restore a coupon applied earlier in this session (cart <-> checkout).
+  useEffect(() => {
+    if (!IS_LIVE_API || couponRestoreAttempted.current || subtotal <= 0) return;
+    couponRestoreAttempted.current = true;
+    const saved = loadAppliedCoupon();
+    if (saved) queueMicrotask(() => void applyCoupon(saved));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [subtotal]);
+
+  // Re-validate when the cart total moves (min-order, percent discount, ...).
+  useEffect(() => {
+    if (!IS_LIVE_API || !appliedCoupon || subtotal <= 0) return;
+    if (couponValidatedSubtotal.current === subtotal) return;
+    void applyCoupon(appliedCoupon.code);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [subtotal, appliedCoupon?.code]);
+
+  const couponDiscount = appliedCoupon?.discount ?? 0;
+  const effectiveShippingCost = appliedCoupon?.freeShipping ? 0 : shippingCost;
 
   return (
     <>
@@ -383,12 +526,63 @@ export function CartPageContent() {
             )}
           </div>
 
-          {/* Left Column (RTL End): Order Summary */}
-          <OrderSummaryCard
-            subtotal={subtotal}
-            itemCount={totalCount}
-            className="lg:sticky lg:top-24"
-          />
+          {/* Left Column (RTL End): Coupon + Order Summary */}
+          <div className="flex flex-col gap-4 lg:sticky lg:top-24">
+            {IS_LIVE_API && items.length > 0 && (
+              <section
+                aria-label="کد تخفیف"
+                className="flex flex-col gap-2 rounded-[24px] border border-border-subtle bg-white p-5 shadow-card"
+              >
+                <h2 className="text-sm font-bold text-brand-dark">کد تخفیف</h2>
+                <div className="flex gap-2">
+                  <input
+                    value={couponCode}
+                    onChange={(e) => setCouponCode(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        void applyCoupon(couponCode);
+                      }
+                    }}
+                    placeholder="کد تخفیف را وارد کنید"
+                    aria-label="کد تخفیف"
+                    className="h-11 min-w-0 flex-1 rounded-xl border border-border-subtle bg-white px-3 text-sm outline-none focus:border-brand-primary"
+                  />
+                  <Button
+                    type="button"
+                    size="sm"
+                    isLoading={couponBusy}
+                    onClick={() => void applyCoupon(couponCode)}
+                  >
+                    اعمال کد
+                  </Button>
+                </div>
+                {appliedCoupon && (
+                  <button
+                    type="button"
+                    onClick={removeCoupon}
+                    className="self-start text-[11px] font-bold text-rose-text transition-colors hover:underline"
+                  >
+                    حذف کد تخفیف «{appliedCoupon.code}»
+                  </button>
+                )}
+                {couponMessage && (
+                  <p
+                    role="status"
+                    className={`text-xs font-bold ${couponOk ? "text-brand-dark" : "text-rose-text"}`}
+                  >
+                    {couponMessage}
+                  </p>
+                )}
+              </section>
+            )}
+            <OrderSummaryCard
+              subtotal={subtotal}
+              itemCount={totalCount}
+              shippingCost={effectiveShippingCost}
+              discount={couponDiscount}
+            />
+          </div>
         </section>
 
         {/* 4-Item Trust Strip */}
@@ -408,13 +602,15 @@ export function CartPageContent() {
             mobileControls
             trackClassName="-mx-4 px-4 sm:mx-0 sm:px-0 gap-3.5 lg:gap-5"
           >
-            {RECOMMENDED_PRODUCTS.map((product) => (
+            {recommendedProducts.map((product) => (
               <ProductCard
                 key={product.id}
                 id={product.id}
                 size="sm"
                 title={product.title}
                 price={product.price}
+                originalPrice={product.originalPrice}
+                unit={product.weightLabel}
                 image={product.image}
                 imageFit="contain"
                 imageWrapperClassName="bg-[#EEF3E4]"
@@ -422,11 +618,17 @@ export function CartPageContent() {
                 href={product.href}
                 actionMode="button"
                 actionPlacement="below"
-                quantity={quantitiesById[product.id] ?? 0}
+                quantity={
+                  quantitiesById[product.variantId ?? product.id] ?? 0
+                }
                 onQuantityChange={(next) => {
                   setItemQuantity(
                     {
-                      id: product.id,
+                      id: product.variantId ?? product.id,
+                      productId: product.id,
+                      variantId: product.variantId,
+                      sku: product.sku,
+                      maxStock: product.maxStock,
                       title: product.title,
                       weightLabel: product.weightLabel,
                       unitPrice: product.price,

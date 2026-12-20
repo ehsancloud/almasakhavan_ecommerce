@@ -6,7 +6,7 @@ import { ProductsCatalog } from "@/components/products/products-catalog";
 import { ProductsCatalogSkeleton } from "@/components/skeletons/page-skeletons";
 
 export const metadata: Metadata = {
-  title: "محصولات | الماس اخوان",
+  title: "محصولات",
   description:
     "مشاهده، فیلتر و خرید انواع برنج اصیل ایرانی طارم، هاشمی، صدری، فجر و دودی، زعفران ممتاز و چای ایرانی الماس اخوان",
 };

@@ -81,7 +81,7 @@ export function AdminOrdersListView() {
         header: "شماره سفارش",
         cell: (item) => (
           <Link
-            href={`/admin/orders/${item.code}`}
+            href={`/admin/orders/${item.code.replace(/^#+/, "")}`}
             className="whitespace-nowrap font-bold tabular-nums text-brand-dark transition-colors hover:text-brand-primary"
           >
             {formatOrderNumber(item.code)}
@@ -166,7 +166,7 @@ export function AdminOrdersListView() {
       searchPlaceholder="جستجو در سفارشات..."
       renderActions={(item) => (
         <Button
-          href={`/admin/orders/${item.code}`}
+          href={`/admin/orders/${item.code.replace(/^#+/, "")}`}
           variant="surface"
           size="xs"
           startIcon={<EyeIcon className="h-3.5 w-3.5" />}

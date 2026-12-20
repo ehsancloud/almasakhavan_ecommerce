@@ -72,8 +72,11 @@ export function AdminTicketDetailView({ ticketCode }: AdminTicketDetailViewProps
   const isClosed = ticket.status === "completed";
   const priorityMeta = TICKET_PRIORITY_META[ticket.priority];
 
+  const isTyping = replyText.trim().length > 0 && !isSending;
+
   const handleSendReply = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (isSending) return;
     if (!replyText.trim()) {
       setReplyError("متن پاسخ را وارد کنید.");
       return;
@@ -81,15 +84,25 @@ export function AdminTicketDetailView({ ticketCode }: AdminTicketDetailViewProps
 
     setReplyError(null);
     setIsSending(true);
-    await new Promise((resolve) => window.setTimeout(resolve, 250));
-    addAdminTicketReply(
-      ticket.code,
-      replyText,
-      user?.displayName ?? "پشتیبان فروشگاه",
-    );
-    setReplyText("");
-    setIsSending(false);
-    toast.success("پاسخ شما با موفقیت ارسال و در گفتگو ثبت شد.");
+    try {
+      await new Promise((resolve) => window.setTimeout(resolve, 250));
+      const updated = addAdminTicketReply(
+        ticket.code,
+        replyText,
+        user?.displayName ?? "پشتیبان فروشگاه",
+      );
+      if (!updated) {
+        // Store could not find the ticket: keep the draft, say so —
+        // previously this still cleared the text and toasted success.
+        setReplyError("ارسال پاسخ انجام نشد؛ تیکت در فهرست پیدا نشد.");
+        toast.error("ارسال پاسخ انجام نشد.");
+        return;
+      }
+      setReplyText("");
+      toast.success("پاسخ شما با موفقیت ارسال و در گفتگو ثبت شد.");
+    } finally {
+      setIsSending(false);
+    }
   };
 
   const handleToggleClose = () => {
@@ -192,6 +205,23 @@ export function AdminTicketDetailView({ ticketCode }: AdminTicketDetailViewProps
                 );
               })}
             </ul>
+
+            {/* Typing indicator: animated dots while a reply is being
+                written; it is not a close/clear control. */}
+            <div
+              aria-live="polite"
+              className={cn(
+                "mt-4 flex items-center gap-2 text-[11px] font-bold text-text-muted transition-opacity duration-200",
+                isTyping ? "opacity-100" : "pointer-events-none opacity-0",
+              )}
+            >
+              <span className="flex items-center gap-1 rounded-full bg-surface-light px-3 py-2" aria-hidden="true">
+                <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-brand-primary [animation-delay:0ms]" />
+                <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-brand-primary [animation-delay:150ms]" />
+                <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-brand-primary [animation-delay:300ms]" />
+              </span>
+              {isTyping ? "در حال نوشتن پاسخ…" : "\u00a0"}
+            </div>
           </AdminCard>
 
           <Can permission="support.reply">

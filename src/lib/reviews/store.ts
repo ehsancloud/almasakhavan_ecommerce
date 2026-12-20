@@ -1,6 +1,15 @@
 "use client";
 
-import { useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
+import { IS_LIVE_API } from "@/config/env";
+import {
+  fetchLiveAdminReviews,
+  fireLive,
+  isBackendId,
+  liveEnabled,
+  liveModerateReview,
+  liveSubmitReview,
+} from "@/lib/live-mutations";
 import { INITIAL_ADMIN_ORDERS } from "@/lib/admin/orders-store";
 import { STORAGE_KEYS } from "@/lib/config/storage-keys";
 import { toCanonicalMobile } from "@/lib/mobile";
@@ -208,6 +217,16 @@ export function submitPendingReview(input: {
     createdAt: new Date().toISOString(),
   };
   writeReviews([review, ...readReviews()]);
+  if (liveEnabled()) {
+    fireLive(
+      "review submit",
+      liveSubmitReview({
+        productId: input.productId,
+        rating: review.rating,
+        comment: review.comment,
+      }),
+    );
+  }
   return review;
 }
 
@@ -215,6 +234,9 @@ export function updateReviewStatus(id: string, status: ReviewStatus) {
   writeReviews(
     readReviews().map((r) => (r.id === id ? { ...r, status } : r)),
   );
+  if (liveEnabled() && isBackendId(id)) {
+    fireLive("review moderate", liveModerateReview(id, status));
+  }
 }
 
 export function replyToReview(id: string, reply: string) {
@@ -253,7 +275,29 @@ function getSnapshot(): string {
   }
 }
 
+let lastLiveReviewsSync = 0;
+function syncLiveReviews() {
+  if (!IS_LIVE_API || Date.now() - lastLiveReviewsSync < 30_000) return;
+  lastLiveReviewsSync = Date.now();
+  fetchLiveAdminReviews()
+    .then((reviews) => {
+      // Preserve local-only admin replies across the refresh.
+      const replies = new Map(
+        readReviews()
+          .filter((r) => r.adminReply)
+          .map((r) => [r.id, r.adminReply]),
+      );
+      writeReviews(
+        reviews.map((r) => ({ ...r, adminReply: replies.get(r.id) })),
+      );
+    })
+    .catch(() => {
+      lastLiveReviewsSync = 0;
+    });
+}
+
 export function useProductReviews() {
+  useEffect(syncLiveReviews, []);
   const raw = useSyncExternalStore(subscribe, getSnapshot, () => SERVER_SNAPSHOT);
   let reviews: ProductReviewRecord[] = INITIAL_PRODUCT_REVIEWS;
   try {

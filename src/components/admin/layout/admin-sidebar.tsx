@@ -9,9 +9,11 @@ import {
   ChevronDownIcon,
   CloseIcon,
   LogOutIcon,
+  StoreIcon,
 } from "@/components/icons";
 import { AdminIcon } from "@/components/admin/ui/admin-icon";
 import { getAllowedNavItems } from "@/lib/admin/permissions";
+import { canAccessInStorePath } from "@/lib/in-store/permissions";
 import type { AdminNavItem, AdminRole } from "@/lib/admin/types";
 import { cn } from "@/lib/cn";
 
@@ -106,7 +108,7 @@ export function AdminSidebar({
       {/* Navigation menu */}
       <nav
         aria-label="منوی اصلی پنل مدیریت"
-        className="relative z-10 flex-1 overflow-y-auto px-3 pb-4"
+        className="panel-scroll relative z-10 min-h-0 flex-1 overflow-y-auto px-3 pb-4"
       >
         <ul className="flex flex-col gap-1">
           {navItems.map((item) => {
@@ -220,6 +222,21 @@ export function AdminSidebar({
               </li>
             );
           })}
+
+          {/* Cross-link to the in-store (POS) panel, gated by its own RBAC */}
+          {canAccessInStorePath(role, "/in-store") && (
+            <li className="mt-2 border-t border-white/12 pt-2">
+              <Link
+                href="/in-store"
+                onClick={onNavigate}
+                className="flex min-h-11 items-center gap-2.5 rounded-2xl px-3 py-2.5 text-[13px] font-bold text-white/80 transition-colors hover:bg-white/10 hover:text-white"
+              >
+                <StoreIcon className="h-4.5 w-4.5 shrink-0 text-white/75" />
+                <span className="min-w-0 leading-snug" title="فروشگاه حضوری (پنل حضوری)">پنل فروش حضوری</span>
+                <ArrowLeftIcon className="ms-auto h-3.5 w-3.5 shrink-0 opacity-70" />
+              </Link>
+            </li>
+          )}
         </ul>
       </nav>
 

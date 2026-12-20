@@ -21,9 +21,14 @@ import {
   toPersianDigits,
 } from "@/lib/in-store/format";
 import { useUnifiedCustomers, type UnifiedCustomer } from "@/lib/customers/unified-store";
+import {
+  computeCustomerCounts,
+  dedupeCountableCustomers,
+} from "@/lib/customers/customer-counts";
 import { BALANCE_TYPE_LABELS } from "@/lib/in-store/mock-data";
 import { useInStoreInvoices } from "@/lib/in-store/stores";
 import { cn } from "@/lib/cn";
+import { IS_LIVE_API } from "@/config/env";
 
 const CUSTOMER_STATUS_OPTIONS = [
   { value: "active", label: "فعال" },
@@ -34,16 +39,29 @@ const CUSTOMER_STATUS_OPTIONS = [
  * In-store customers list (`/in-store/customers`).
  */
 export function InStoreCustomersListView() {
-  const { customers: unified } = useUnifiedCustomers();
+  const { customers: unifiedRaw } = useUnifiedCustomers();
   const { value: invoices } = useInStoreInvoices();
+  // SAME unified source + definitions as admin customers/dashboard:
+  // online users + POS parties merged by mobile, test records excluded.
+  // (Previously POS counted parties + the order-derived admin store,
+  // which disagreed with the admin unique count by construction.)
+  const unified = useMemo(
+    () => (IS_LIVE_API ? dedupeCountableCustomers(unifiedRaw) : unifiedRaw),
+    [unifiedRaw],
+  );
   const customers = useMemo(
     () => unified.filter((c) => c.channels.includes("in_store")),
+    [unified],
+  );
+  const counts = useMemo(
+    () => computeCustomerCounts(unified, "in_store"),
     [unified],
   );
 
   const invoiceTotalsByCustomer = useMemo(() => {
     const map = new Map<string, { count: number; total: number }>();
     for (const invoice of invoices) {
+      if (invoice.status === "cancelled") continue;
       const prev = map.get(invoice.customerId) ?? { count: 0, total: 0 };
       map.set(invoice.customerId, {
         count: prev.count + 1,
@@ -54,29 +72,27 @@ export function InStoreCustomersListView() {
   }, [invoices]);
 
   const stats = useMemo<InStoreStatCardProps[]>(() => {
-    const active = customers.filter((c) => c.status === "active").length;
-    const both = customers.filter((c) => c.channels.length > 1).length;
     const totalDebt = customers
       .filter((c) => c.balanceType === "debtor")
-      .reduce((s, c) => s + c.balance, 0);
+      .reduce((sum, c) => sum + c.balance, 0);
     return [
       {
-        title: "مشتریان فعال (حضوری)",
-        value: active,
+        title: "کل مشتریان حضوری",
+        value: counts.total,
         unit: "نفر",
         variant: "green",
         icon: <UsersIcon className="h-4.5 w-4.5" />,
       },
       {
-        title: "مشترک با آنلاین",
-        value: both,
-        unit: "پرونده",
+        title: "مشتریان فعال حضوری",
+        value: counts.active,
+        unit: "نفر",
         variant: "blue",
         icon: <PlusIcon className="h-4.5 w-4.5" />,
       },
       {
         title: "کل پرونده‌های یکتا",
-        value: unified.length,
+        value: counts.uniqueTotal,
         unit: "مشتری",
         variant: "purple",
         icon: <RefreshIcon className="h-4.5 w-4.5" />,
@@ -89,7 +105,7 @@ export function InStoreCustomersListView() {
         icon: <WalletIcon className="h-4.5 w-4.5" />,
       },
     ];
-  }, [customers, unified.length]);
+  }, [customers, counts]);
 
   const columns = useMemo<InStoreTableColumn<UnifiedCustomer>[]>(
     () => [
@@ -176,7 +192,7 @@ export function InStoreCustomersListView() {
   return (
     <InStoreListPage<UnifiedCustomer>
       title="مشتریان حضوری"
-      subtitle="نمای حضوری از پرونده‌ی یکتای مشتریان (کلید یکتا: شماره موبایل)"
+      subtitle={`نمای حضوری از پرونده‌ی یکتای مشتریان (کلید: موبایل)؛ جدید امروز ${formatAdminNumber(counts.newToday)} نفر، جدید ۳۰ روز ${formatAdminNumber(counts.new30d)} نفر، مشترک با آنلاین ${formatAdminNumber(counts.sharedWithOtherChannel)} پرونده؛ آزمایشی/حذف‌شده در آمار نیستند`}
       primaryAction={
         <Button
           href="/in-store/customers/new"

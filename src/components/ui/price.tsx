@@ -62,9 +62,11 @@ export function Price({
   const hasOriginalPrice =
     originalPrice !== undefined && originalPrice > amount;
 
-  const resolvedDiscount =
-    discountPercent ??
-    (hasOriginalPrice ? calculateDiscountPercent(amount, originalPrice) : null);
+  // Compare-at vs price is authoritative; a passed percent is only a
+  // fallback for prices shown without an original price.
+  const resolvedDiscount = hasOriginalPrice
+    ? calculateDiscountPercent(amount, originalPrice)
+    : (discountPercent ?? null);
 
   const shouldShowDiscount =
     showDiscountBadge && resolvedDiscount !== null && resolvedDiscount > 0;
@@ -95,41 +97,49 @@ export function Price({
           </span>
         )}
 
-        <div className="inline-flex items-baseline gap-1 whitespace-nowrap">
-          {prefix && (
-            <span className="text-[11px] font-bold text-text-muted">
-              {prefix}
-            </span>
-          )}
-          <span
-            className={cn(
-              "font-bold text-brand-primary tabular-nums",
-              AMOUNT_SIZE_CLASSES[size],
-              amountClassName,
+        {/* With a unit (e.g. «/ ۵ کیلوگرم») the currency+unit move to their
+            own line under the amount: inline, the suffix overflowed the
+            price column and was clipped behind the cart/quantity capsule
+            in both add and quantity states. Stacked it is always fully
+            visible; the card reserves the height (priceMinHeight) so
+            there is no layout shift between states. */}
+        <div className="flex min-w-0 flex-col items-start gap-0.5">
+          <div className="inline-flex items-baseline gap-1 whitespace-nowrap">
+            {prefix && (
+              <span className="text-[11px] font-bold text-text-muted">
+                {prefix}
+              </span>
             )}
-          >
-            {formatPrice(amount, persianDigits)}
-          </span>
-          {currency && (
             <span
               className={cn(
-                "font-normal text-text-muted",
-                CURRENCY_SIZE_CLASSES[size],
+                "font-bold text-brand-primary tabular-nums",
+                AMOUNT_SIZE_CLASSES[size],
+                amountClassName,
               )}
             >
-              {currency}
+              {formatPrice(amount, persianDigits)}
             </span>
-          )}
+            {currency && !unit && (
+              <span
+                className={cn(
+                  "font-normal text-text-muted",
+                  CURRENCY_SIZE_CLASSES[size],
+                )}
+              >
+                {currency}
+              </span>
+            )}
+          </div>
           {unit && (
-            <span className="text-[11px] font-normal text-text-muted">
-              / {unit}
+            <span className="whitespace-nowrap text-[11px] font-normal leading-tight text-text-muted">
+              {currency ? `${currency} / ${unit}` : `/ ${unit}`}
             </span>
           )}
         </div>
       </div>
 
       {shouldShowDiscount && (
-        <Badge variant="discount" size="xs" className="px-2.5 py-1 shrink-0">
+        <Badge variant="discount" size="xs" className="px-2.5 py-1 shrink-0 tabular-nums">
           {persianDigits
             ? `${toPersianDigits(resolvedDiscount)}٪`
             : `${resolvedDiscount}%`}
