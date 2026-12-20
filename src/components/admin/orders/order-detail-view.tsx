@@ -277,7 +277,7 @@ function OrderDetailInner({ order }: { order: AdminOrder }) {
           delta: e.delta,
           type: e.delta < 0 ? ("online_sale" as const) : ("return_cancel" as const),
           refCode: formattedCode,
-          refHref: `/admin/orders/${order.code}`,
+          refHref: `/admin/orders/${order.code.replace(/^#+/, "")}`,
           reason: "ویرایش سفارش توسط ادمین",
           actorName: user?.displayName ?? "مدیر ارشد",
         })),

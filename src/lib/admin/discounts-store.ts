@@ -245,6 +245,16 @@ export function getDiscountStats(items: readonly AdminDiscount[]) {
   const count = (list: readonly AdminDiscount[], status: AdminDiscountStatus) =>
     list.filter((item) => item.status === status).length;
 
+  if (IS_LIVE_API) {
+    return {
+      total: items.length,
+      active: count(items, "active"),
+      monthlyUses: items.reduce((sum, item) => sum + item.usedCount, 0),
+      // Granted amount is not derivable from the coupon list alone.
+      totalGrantedAmount: 0,
+    };
+  }
+
   return {
     total: DISCOUNTS_BASELINE.total + (items.length - INITIAL_ADMIN_DISCOUNTS.length),
     active:

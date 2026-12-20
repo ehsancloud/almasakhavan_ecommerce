@@ -6,6 +6,8 @@ import { formatPrice, toPersianDigits } from "@/lib/format";
 export interface OrderSummaryCardProps {
   subtotal: number;
   itemCount: number;
+  /** Shipping cost for the default method; null = calculated at checkout. */
+  shippingCost?: number | null;
   shippingLabel?: string;
   checkoutHref?: string;
   className?: string;
@@ -17,11 +19,20 @@ export interface OrderSummaryCardProps {
 export function OrderSummaryCard({
   subtotal,
   itemCount,
-  shippingLabel = "رایگان",
+  shippingCost = null,
+  shippingLabel,
   checkoutHref = "/checkout",
   className,
 }: OrderSummaryCardProps) {
   const isEmpty = itemCount === 0;
+  const resolvedShippingLabel =
+    shippingLabel ??
+    (shippingCost === null
+      ? "محاسبه در مرحله پرداخت"
+      : shippingCost === 0
+        ? "رایگان"
+        : `${formatPrice(shippingCost)} تومان`);
+  const payable = subtotal + (shippingCost ?? 0);
 
   return (
     <aside
@@ -56,16 +67,23 @@ export function OrderSummaryCard({
           <div className="flex items-center justify-between gap-2">
             <span className="text-text-muted">هزینه ارسال</span>
             <span className="font-bold text-brand-primary">
-              {isEmpty ? "—" : shippingLabel}
+              {isEmpty ? "—" : resolvedShippingLabel}
             </span>
           </div>
 
           <div className="mt-1 flex items-center justify-between gap-2 border-t border-brand-primary/12 pt-3.5">
             <span className="font-bold text-brand-dark">مبلغ قابل پرداخت</span>
             <span className="text-base font-bold text-brand-primary tabular-nums">
-              {formatPrice(subtotal)} تومان
+              {formatPrice(payable)} تومان
             </span>
           </div>
+          {!isEmpty && (
+            <p className="text-[11px] leading-5 text-text-muted">
+              {shippingCost === null
+                ? "هزینه ارسال در مرحله پرداخت محاسبه و به مبلغ بالا اضافه می‌شود."
+                : "هزینه ارسال بر اساس روش پیش‌فرض محاسبه شده و در مرحله پرداخت قابل تغییر است."}
+            </p>
+          )}
         </div>
       </div>
 

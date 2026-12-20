@@ -656,7 +656,6 @@ function ProductsCatalogContent({
                       (a) => a.slug === product.id || a.id === product.id,
                     );
                     const activeVars = live ? getActiveVariants(live) : [];
-                    const hasMultiple = activeVars.length > 1;
                     const anyInStock =
                       !live ||
                       !live.manageStock ||
@@ -670,7 +669,7 @@ function ProductsCatalogContent({
                         title={product.title}
                         subtitle={product.subtitle}
                         price={product.price}
-                        pricePrefix={hasMultiple ? "از" : undefined}
+                        unit={formatWeight(getBaseWeight(product))}
                         originalPrice={product.originalPrice}
                         image={product.image}
                         imageFit={product.imageFit ?? "contain"}

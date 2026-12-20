@@ -16,17 +16,29 @@ import { Header } from "@/components/layout/header";
 import { ProductCard } from "@/components/product/product-card";
 import { Button } from "@/components/ui/button";
 import { HorizontalScrollTrack } from "@/components/ui/horizontal-scroll-track";
+import { useEffect, useState } from "react";
 import { useCart, type CartItem } from "@/context/cart-context";
 import { formatPrice, toPersianDigits } from "@/lib/format";
+import { formatWeight, getBaseWeight } from "@/data/products";
+import { IS_LIVE_API } from "@/config/env";
+import { fetchLiveProducts } from "@/lib/live-api";
+import {
+  getEffectiveShippingCost,
+  useShippingMethods,
+} from "@/lib/shipping/store";
 
 interface RecommendedProduct {
   id: string;
   title: string;
   weightLabel: string;
   price: number;
+  originalPrice?: number;
   rating: number;
   image: string;
   href: string;
+  variantId?: string;
+  sku?: string;
+  maxStock?: number;
 }
 
 const RECOMMENDED_PRODUCTS: RecommendedProduct[] = [
@@ -287,6 +299,57 @@ export function CartPageContent() {
     removeItem,
     clearCart,
   } = useCart();
+  const { activeMethods } = useShippingMethods();
+
+  // Same default checkout picks before an address is known: first active
+  // method without a province/city restriction, with its free threshold.
+  const defaultMethod =
+    activeMethods.find((m) => !m.allowedProvince && !m.allowedCity) ??
+    activeMethods[0] ??
+    null;
+  const shippingCost = defaultMethod
+    ? getEffectiveShippingCost(defaultMethod, subtotal)
+    : null;
+
+  // Live recommendations use the same base-variant (۵ کیلوگرم) pricing as
+  // the catalog cards; the hardcoded list is the mock fallback only.
+  const [liveRecommended, setLiveRecommended] = useState<
+    RecommendedProduct[] | null
+  >(null);
+  useEffect(() => {
+    if (!IS_LIVE_API) return;
+    let cancelled = false;
+    fetchLiveProducts()
+      .then((products) => {
+        if (cancelled || products.length === 0) return;
+        setLiveRecommended(
+          products.slice(0, 8).map((product) => {
+            const baseWeight = getBaseWeight(product);
+            const variant = product.variants?.find(
+              (v) => v.weight === baseWeight,
+            );
+            return {
+              id: product.id,
+              title: product.title,
+              weightLabel: formatWeight(baseWeight),
+              price: variant?.price ?? product.price,
+              originalPrice: variant?.originalPrice ?? product.originalPrice,
+              rating: product.rating,
+              image: product.image,
+              href: product.href,
+              variantId: variant?.id,
+              sku: variant?.sku,
+              maxStock: variant?.stock,
+            };
+          }),
+        );
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  const recommendedProducts = liveRecommended ?? RECOMMENDED_PRODUCTS;
 
   return (
     <>
@@ -387,6 +450,7 @@ export function CartPageContent() {
           <OrderSummaryCard
             subtotal={subtotal}
             itemCount={totalCount}
+            shippingCost={shippingCost}
             className="lg:sticky lg:top-24"
           />
         </section>
@@ -408,13 +472,15 @@ export function CartPageContent() {
             mobileControls
             trackClassName="-mx-4 px-4 sm:mx-0 sm:px-0 gap-3.5 lg:gap-5"
           >
-            {RECOMMENDED_PRODUCTS.map((product) => (
+            {recommendedProducts.map((product) => (
               <ProductCard
                 key={product.id}
                 id={product.id}
                 size="sm"
                 title={product.title}
                 price={product.price}
+                originalPrice={product.originalPrice}
+                unit={product.weightLabel}
                 image={product.image}
                 imageFit="contain"
                 imageWrapperClassName="bg-[#EEF3E4]"
@@ -422,11 +488,17 @@ export function CartPageContent() {
                 href={product.href}
                 actionMode="button"
                 actionPlacement="below"
-                quantity={quantitiesById[product.id] ?? 0}
+                quantity={
+                  quantitiesById[product.variantId ?? product.id] ?? 0
+                }
                 onQuantityChange={(next) => {
                   setItemQuantity(
                     {
-                      id: product.id,
+                      id: product.variantId ?? product.id,
+                      productId: product.id,
+                      variantId: product.variantId,
+                      sku: product.sku,
+                      maxStock: product.maxStock,
                       title: product.title,
                       weightLabel: product.weightLabel,
                       unitPrice: product.price,

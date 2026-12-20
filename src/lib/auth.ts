@@ -191,6 +191,52 @@ function mapLiveAuthError(err: unknown): AuthError {
   return new AuthError("unknown", "خطا در ارتباط با سرور؛ دوباره تلاش کنید.");
 }
 
+let lastSessionRevalidateAt = 0;
+let sessionRevalidateInFlight: Promise<void> | null = null;
+
+/**
+ * Revalidates the live session against the backend and refreshes (or
+ * clears) the cached profile, so the header does not keep showing
+ * ورود/ثبت‌نام after login — or a stale account after the session ends.
+ * Throttled; transient/network errors keep the cached profile.
+ */
+export function revalidateLiveSession(): Promise<void> {
+  if (!IS_LIVE_API || typeof window === "undefined") return Promise.resolve();
+  if (sessionRevalidateInFlight) return sessionRevalidateInFlight;
+  if (Date.now() - lastSessionRevalidateAt < 10_000) return Promise.resolve();
+  lastSessionRevalidateAt = Date.now();
+  sessionRevalidateInFlight = (async () => {
+    try {
+      const res = await apiRequest<
+        LiveAuthResponse | LiveAuthResponse["user"]
+      >("/api/v1/me");
+      const raw =
+        res && typeof res === "object" && "user" in res
+          ? (res as LiveAuthResponse).user
+          : (res as LiveAuthResponse["user"]);
+      if (raw?.id) {
+        cacheLiveProfile(
+          toAuthUser({
+            ...raw,
+            createdAt:
+              raw.createdAt ??
+              readLiveProfile()?.createdAt ??
+              new Date().toISOString(),
+          }),
+        );
+      }
+    } catch (err) {
+      if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+        cacheLiveProfile(null);
+      }
+      // Other failures (offline, 404, 5xx): keep the cached profile.
+    } finally {
+      sessionRevalidateInFlight = null;
+    }
+  })();
+  return sessionRevalidateInFlight;
+}
+
 /* ------------------------------------------------------------------ */
 /* Users                                                               */
 /* ------------------------------------------------------------------ */

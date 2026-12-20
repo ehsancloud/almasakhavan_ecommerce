@@ -267,6 +267,24 @@ export function getCustomerStats(items: readonly AdminCustomer[]) {
   const deltaActive =
     countByStatus(items, "active") - countByStatus(INITIAL_ADMIN_CUSTOMERS, "active");
 
+  if (IS_LIVE_API) {
+    const since = Date.now() - 30 * 24 * 60 * 60 * 1000;
+    return {
+      total: items.length,
+      active: countByStatus(items, "active"),
+      newCustomers: items.filter(
+        (c) => new Date(c.joinedAt).getTime() >= since,
+      ).length,
+      repeatRatePercent:
+        items.length === 0
+          ? 0
+          : Math.round(
+              (items.filter((c) => c.orderCount > 1).length / items.length) *
+                100,
+            ),
+    };
+  }
+
   return {
     total: CUSTOMERS_BASELINE.total + deltaTotal,
     active: CUSTOMERS_BASELINE.active + deltaActive,

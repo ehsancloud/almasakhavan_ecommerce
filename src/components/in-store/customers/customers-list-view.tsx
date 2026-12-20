@@ -22,8 +22,14 @@ import {
 } from "@/lib/in-store/format";
 import { useUnifiedCustomers, type UnifiedCustomer } from "@/lib/customers/unified-store";
 import { BALANCE_TYPE_LABELS } from "@/lib/in-store/mock-data";
-import { useInStoreInvoices } from "@/lib/in-store/stores";
+import {
+  useInStoreCustomers,
+  useInStoreInvoices,
+} from "@/lib/in-store/stores";
+import { useAdminCustomers } from "@/lib/admin/customers-store";
+import { toCanonicalMobile } from "@/lib/mobile";
 import { cn } from "@/lib/cn";
+import { IS_LIVE_API } from "@/config/env";
 
 const CUSTOMER_STATUS_OPTIONS = [
   { value: "active", label: "فعال" },
@@ -36,10 +42,69 @@ const CUSTOMER_STATUS_OPTIONS = [
 export function InStoreCustomersListView() {
   const { customers: unified } = useUnifiedCustomers();
   const { value: invoices } = useInStoreInvoices();
+  // Live mode: parties come from the API-backed in-store customers store
+  // (refreshed from GET /in-store/parties), never the unified mock seed.
+  // Online customers are only cross-matched by mobile for the shared stat.
+  const { value: parties } = useInStoreCustomers();
+  const { customers: onlineCustomers } = useAdminCustomers();
+
+  const liveCustomers = useMemo<UnifiedCustomer[]>(() => {
+    const onlineMobiles = new Set(
+      onlineCustomers
+        .map((c) => toCanonicalMobile(c.mobile) ?? c.mobile)
+        .filter(Boolean),
+    );
+    return parties.map((party) => {
+      const mobile = toCanonicalMobile(party.mobile) ?? party.mobile;
+      return {
+        id: party.id,
+        fullName: party.fullName,
+        mobile,
+        email: "",
+        landline: party.landline,
+        nationalCode: party.nationalCode,
+        province: party.province ?? "",
+        city: party.city ?? "",
+        address: party.address,
+        postalCode: "",
+        addresses: [],
+        group: party.group,
+        balance: party.balance,
+        balanceType: party.balanceType,
+        status: party.status,
+        note: party.note,
+        channels: onlineMobiles.has(mobile)
+          ? ["in_store", "online"]
+          : ["in_store"],
+        orderCountBaseline: 0,
+        totalSpentBaseline: 0,
+        lastActivityAt: party.createdAt,
+        createdAt: party.createdAt,
+      };
+    });
+  }, [parties, onlineCustomers]);
+
+  const liveTotalUnique = useMemo(() => {
+    const mobiles = new Set<string>();
+    for (const party of parties) {
+      const mobile = toCanonicalMobile(party.mobile) ?? party.mobile;
+      if (mobile) mobiles.add(mobile);
+    }
+    for (const customer of onlineCustomers) {
+      const mobile = toCanonicalMobile(customer.mobile) ?? customer.mobile;
+      if (mobile) mobiles.add(mobile);
+    }
+    return mobiles.size;
+  }, [parties, onlineCustomers]);
+
   const customers = useMemo(
-    () => unified.filter((c) => c.channels.includes("in_store")),
-    [unified],
+    () =>
+      IS_LIVE_API
+        ? liveCustomers
+        : unified.filter((c) => c.channels.includes("in_store")),
+    [unified, liveCustomers],
   );
+  const totalUnique = IS_LIVE_API ? liveTotalUnique : unified.length;
 
   const invoiceTotalsByCustomer = useMemo(() => {
     const map = new Map<string, { count: number; total: number }>();
@@ -76,7 +141,7 @@ export function InStoreCustomersListView() {
       },
       {
         title: "کل پرونده‌های یکتا",
-        value: unified.length,
+        value: totalUnique,
         unit: "مشتری",
         variant: "purple",
         icon: <RefreshIcon className="h-4.5 w-4.5" />,
@@ -89,7 +154,7 @@ export function InStoreCustomersListView() {
         icon: <WalletIcon className="h-4.5 w-4.5" />,
       },
     ];
-  }, [customers, unified.length]);
+  }, [customers, totalUnique]);
 
   const columns = useMemo<InStoreTableColumn<UnifiedCustomer>[]>(
     () => [

@@ -92,9 +92,11 @@ const lastLoginFormatter = new Intl.DateTimeFormat("fa-IR-u-ca-persian", {
 });
 
 function formatLastLogin(iso?: string): string {
-  if (!iso) return "شنبه ۱۱ آذر ۱۴۰۴، ساعت ۱۵:۳۰";
+  // Sample fallback date is mock-only; live mode shows a dash when unknown.
+  const fallback = IS_LIVE_API ? "—" : "شنبه ۱۱ آذر ۱۴۰۴، ساعت ۱۵:۳۰";
+  if (!iso) return fallback;
   const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return "شنبه ۱۱ آذر ۱۴۰۴، ساعت ۱۵:۳۰";
+  if (Number.isNaN(date.getTime())) return fallback;
   const formatted = lastLoginFormatter.format(date).replace(",", "، ساعت");
   return formatted;
 }
@@ -405,8 +407,63 @@ export function InStoreDashboardView() {
     [invoices, customers],
   );
 
-  // Reflect live store deltas on the most recent chart bucket
+  // Live mode: bucket real invoices/payments by Jalali month (or quarter).
+  // Mock mode keeps the sample base series with store deltas on top.
   const dualChartData = useMemo(() => {
+    if (IS_LIVE_API) {
+      const partsFmt = new Intl.DateTimeFormat("en-u-ca-persian-nu-latn", {
+        timeZone: "Asia/Tehran",
+        year: "numeric",
+        month: "numeric",
+      });
+      const monthLabelFmt = new Intl.DateTimeFormat("fa-IR-u-ca-persian", {
+        timeZone: "Asia/Tehran",
+        month: "long",
+      });
+      const quarterLabels = ["بهار", "تابستان", "پاییز", "زمستان"];
+      const buckets = new Map<
+        string,
+        { label: string; sales: number; payments: number }
+      >();
+      const add = (iso: string, amount: number, key: "sales" | "payments") => {
+        const date = new Date(iso);
+        if (Number.isNaN(date.getTime())) return;
+        const parts = Object.fromEntries(
+          partsFmt.formatToParts(date).map((p) => [p.type, p.value]),
+        );
+        const year = parts.year ?? "";
+        const month = Number.parseInt(parts.month ?? "1", 10);
+        const bucketKey =
+          period === "monthly"
+            ? `${year}-${String(month).padStart(2, "0")}`
+            : `${year}-Q${Math.floor((month - 1) / 3)}`;
+        const label =
+          period === "monthly"
+            ? monthLabelFmt.format(date)
+            : (quarterLabels[Math.floor((month - 1) / 3)] ?? "");
+        const bucket = buckets.get(bucketKey) ?? {
+          label,
+          sales: 0,
+          payments: 0,
+        };
+        bucket[key] += amount;
+        buckets.set(bucketKey, bucket);
+      };
+      for (const invoice of invoices) add(invoice.date, invoice.total, "sales");
+      for (const payment of payments) {
+        if (payment.direction === "receive_from_customer") {
+          add(payment.date, payment.amount, "payments");
+        }
+      }
+      const sorted = [...buckets.entries()]
+        .sort(([a], [b]) => a.localeCompare(b))
+        .slice(-3)
+        .map(([, bucket]) => bucket);
+      return sorted.length > 0
+        ? sorted
+        : [{ label: "اکنون", sales: 0, payments: 0 }];
+    }
+
     const baseInvSum = INITIAL_IN_STORE_INVOICES.reduce((s, i) => s + i.total, 0);
     const basePaySum = INITIAL_IN_STORE_PAYMENTS.reduce((s, p) => s + p.amount, 0);
     const invDelta = invoices.reduce((s, i) => s + i.total, 0) - baseInvSum;

@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { formatAdminNumber } from "@/lib/in-store/format";
 import { cn } from "@/lib/cn";
+import { IS_LIVE_API } from "@/config/env";
 
 export type InStoreStatVariant = "green" | "blue" | "amber" | "purple";
 
@@ -94,7 +95,7 @@ export function InStoreStatCard({
 
       <div className="flex items-center justify-between gap-2">
         <p className="text-[11px] font-bold text-text-muted">{unit}</p>
-        {growthLabel && (
+        {!IS_LIVE_API && growthLabel && (
           <span
             className={cn(
               "rounded-full px-2 py-0.5 text-[10px] font-bold tabular-nums",

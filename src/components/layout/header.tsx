@@ -2,6 +2,7 @@
 
 import Image from "next/image";
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import {
   CartIcon,
@@ -14,6 +15,7 @@ import { SearchBox } from "@/components/search/search-box";
 import { PRODUCT_CATEGORIES } from "@/data/home";
 import { cn } from "@/lib/cn";
 import { toPersianDigits } from "@/lib/format";
+import { revalidateLiveSession, useAuth } from "@/lib/auth";
 
 export interface NavItem {
   label: string;
@@ -61,6 +63,29 @@ export function Header({
   onSearchSubmit,
   className,
 }: HeaderProps) {
+  const { user } = useAuth();
+  const pathname = usePathname();
+  // Signed-in customers get the account link on every page (cart, checkout,
+  // blog, …), not only where a caller remembered to pass accountHref.
+  const effectiveAccountHref = accountHref ?? (user ? "/account" : undefined);
+
+  // Keep the cached session honest across navigation and tab refocus.
+  useEffect(() => {
+    void revalidateLiveSession();
+  }, [pathname]);
+  useEffect(() => {
+    const onFocus = () => void revalidateLiveSession();
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") void revalidateLiveSession();
+    };
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, []);
+
   const [activePanel, setActivePanel] = useState<ActivePanel>("none");
   const [isScrolled, setIsScrolled] = useState(false);
   const headerRef = useRef<HTMLElement | null>(null);
@@ -331,9 +356,9 @@ export function Header({
                 </Link>
               )}
 
-              {accountHref ? (
+              {effectiveAccountHref ? (
                 <Link
-                  href={accountHref}
+                  href={effectiveAccountHref}
                   aria-label="حساب کاربری"
                   className={cn(
                     "flex shrink-0 items-center gap-1.5 rounded-full bg-brand-primary px-4 text-sm font-bold text-white transition-all duration-300 hover:bg-brand-dark",
@@ -403,9 +428,9 @@ export function Header({
               <SearchIcon className="h-[19px] w-[19px]" />
             </button>
 
-            {accountHref ? (
+            {effectiveAccountHref ? (
               <Link
-                href={accountHref}
+                href={effectiveAccountHref}
                 aria-label="حساب کاربری"
                 className="flex h-9 w-9 items-center justify-center rounded-full bg-surface-light text-brand-dark"
               >
@@ -540,9 +565,9 @@ export function Header({
                 پیگیری سفارش
               </Link>
 
-              {accountHref ? (
+              {effectiveAccountHref ? (
                 <Link
-                  href={accountHref}
+                  href={effectiveAccountHref}
                   tabIndex={isMenuOpen ? 0 : -1}
                   onClick={closePanels}
                   className="flex items-center gap-2 rounded-2xl px-4 py-2.5 text-sm font-bold text-text-primary transition-colors hover:bg-surface-light hover:text-brand-dark"

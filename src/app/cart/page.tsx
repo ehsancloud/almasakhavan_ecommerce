@@ -3,7 +3,7 @@ import { CartPageContent } from "@/components/cart/cart-page-content";
 import { Footer } from "@/components/layout/footer";
 
 export const metadata: Metadata = {
-  title: "سبد خرید | الماس اخوان",
+  title: "سبد خرید",
   description: "مشاهده و مدیریت محصولات انتخاب‌شده در سبد خرید فروشگاه برنج الماس اخوان",
 };
 

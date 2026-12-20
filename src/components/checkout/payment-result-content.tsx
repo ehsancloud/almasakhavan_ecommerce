@@ -17,6 +17,8 @@ import { SITE_CONTACT } from "@/data/site";
 import { formatPrice, toPersianDigits } from "@/lib/format";
 import { getShippingMethod, saveLastOrder, useLastOrder, type OrderSnapshot } from "@/lib/order";
 import { markOrderPaid } from "@/lib/account-orders";
+import { IS_LIVE_API } from "@/config/env";
+import { clearLiveCart } from "@/lib/live-api";
 import { recordBatchStockMovements } from "@/lib/inventory/store";
 
 function formatOrderDate(iso: string) {
@@ -107,18 +109,34 @@ function ResultCard({ tone, children }: { tone: "success" | "failed"; children: 
 }
 
 /**
- * /checkout/success?order=<code> — clears the cart once the stored order matches the code.
- * (With a real backend, the verified order should be fetched by code instead of read from storage.)
+ * Payment return page. Live backend callback redirects to
+ * /checkout/success?order=<code>&status=paid|failed|canceled.
+ * Mock flow uses ?order=<code> (and ?code=<code> from live no-redirect
+ * orders) with no status, which keeps the original success behaviour.
  */
 export function PaymentSuccessContent() {
   const params = useSearchParams();
-  const code = params.get("order");
+  const status = params.get("status");
+  const code = params.get("order") ?? params.get("code");
   const refId = params.get("ref");
   const { order, ready } = useLastOrder();
   const { clearCart } = useCart();
   const matched = order && (!code || order.code === code) ? order : null;
   const displayCode = matched?.code ?? code;
-  const shouldClear = matched !== null && !matched.cartCleared;
+  const isPaid = status === "paid";
+  const isFailed =
+    status === "failed" || status === "canceled" || status === "cancelled";
+  // Never clear/mark-paid on a failed return, even with a stored snapshot.
+  const shouldClear = matched !== null && !matched.cartCleared && !isFailed;
+
+  // Paid return: local + server cart must be empty even when this device
+  // has no stored order snapshot (e.g. payment finished in another tab).
+  useEffect(() => {
+    if (!isPaid) return;
+    clearCart();
+    if (IS_LIVE_API) void clearLiveCart();
+    if (code) markOrderPaid(code);
+  }, [isPaid, code, clearCart]);
 
   useEffect(() => {
     if (shouldClear && matched) {
@@ -143,6 +161,8 @@ export function PaymentSuccessContent() {
       markOrderPaid(matched.code);
     }
   }, [shouldClear, matched, clearCart]);
+
+  if (isFailed) return <PaymentFailedContent />;
 
   return (
     <ResultShell current={3}>
@@ -178,9 +198,10 @@ export function PaymentSuccessContent() {
           )
         )}
 
-        <div className="flex w-full flex-col gap-2.5 sm:flex-row sm:justify-center">
-          <Button href="/products" size="md" endIcon={<ArrowLeftIcon className="h-4 w-4" />}>ادامه خرید</Button>
-          <Button href="/" variant="outline" size="md">بازگشت به صفحه اصلی</Button>
+        <div className="flex w-full flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:justify-center">
+          <Button href="/account/orders" size="md" endIcon={<ArrowLeftIcon className="h-4 w-4" />}>مشاهده سفارش‌های من</Button>
+          <Button href="/track" variant="outline" size="md">پیگیری سفارش</Button>
+          <Button href="/products" variant="outline" size="md">ادامه خرید</Button>
         </div>
       </ResultCard>
     </ResultShell>
@@ -190,9 +211,18 @@ export function PaymentSuccessContent() {
 /** /checkout/failed?order=<code>&reason=<PaymentFailureReason> — the cart is kept intact. */
 export function PaymentFailedContent() {
   const params = useSearchParams();
-  const code = params.get("order");
+  const code = params.get("order") ?? params.get("code");
   const refId = params.get("ref");
-  const reason = PAYMENT_FAILURE_MESSAGES[parseFailureReason(params.get("reason"))];
+  const status = params.get("status");
+  const reason =
+    PAYMENT_FAILURE_MESSAGES[
+      parseFailureReason(
+        params.get("reason") ??
+          (status === "canceled" || status === "cancelled"
+            ? "cancelled"
+            : null),
+      )
+    ];
 
   return (
     <ResultShell current={3}>

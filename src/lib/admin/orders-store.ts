@@ -539,6 +539,16 @@ export function getOrderStats(items: readonly AdminOrder[]) {
   const count = (list: readonly AdminOrder[], status: AdminOrderStatus) =>
     list.filter((order) => order.status === status).length;
 
+  // Live mode: derive straight from the live-synced list — no sample baseline.
+  if (IS_LIVE_API) {
+    return {
+      total: items.length,
+      pendingReview: count(items, "pending_review"),
+      processing: count(items, "processing"),
+      delivered: count(items, "delivered") + count(items, "completed"),
+    };
+  }
+
   return {
     total: ORDERS_BASELINE.total + (items.length - INITIAL_ADMIN_ORDERS.length),
     pendingReview:
@@ -554,7 +564,9 @@ export function getOrderStats(items: readonly AdminOrder[]) {
 }
 
 export function formatOrderNumber(code: string): string {
-  return `#${toPersianDigits(code)}`;
+  // Backend order numbers already include the leading "#" (e.g. "#10002");
+  // strip any existing hashes so the result always shows a single "#".
+  return `#${toPersianDigits(code.replace(/^#+/, ""))}`;
 }
 
 /**
@@ -563,7 +575,7 @@ export function formatOrderNumber(code: string): string {
 export function exportOrdersCsv(orders: readonly AdminOrder[]) {
   const header = ["شماره سفارش", "نام مشتری", "شماره همراه", "تاریخ", "مبلغ کل", "وضعیت"];
   const rows = orders.map((order) => [
-    `#${order.code}`,
+    `#${order.code.replace(/^#+/, "")}`,
     order.customerName,
     order.customerMobile,
     formatJalaliDate(order.createdAt),

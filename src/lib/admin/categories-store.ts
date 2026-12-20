@@ -270,6 +270,14 @@ export function deleteAdminCategory(id: string): boolean {
 export function getCategoryStats(items: readonly AdminCategory[]) {
   const baseActive = INITIAL_ADMIN_CATEGORIES.filter((c) => c.status === "active").length;
   const activeCount = items.filter((c) => c.status === "active").length;
+  if (IS_LIVE_API) {
+    return {
+      total: items.length,
+      active: activeCount,
+      categorizedProducts: items.reduce((sum, c) => sum + c.productCount, 0),
+      uncategorizedProducts: 0,
+    };
+  }
   return {
     total: CATEGORIES_BASELINE.total + (items.length - INITIAL_ADMIN_CATEGORIES.length),
     active: CATEGORIES_BASELINE.active + (activeCount - baseActive),

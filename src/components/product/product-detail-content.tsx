@@ -56,6 +56,7 @@ import {
   formatPrice,
   toPersianDigits,
 } from "@/lib/format";
+import { useProductReviews } from "@/lib/reviews/store";
 
 export interface ProductDetailContentProps {
   product: CatalogProduct;
@@ -140,8 +141,11 @@ export function ProductDetailContent({
   const [activeTab, setActiveTab] = useState<ProductDetailTabKey>("description");
   const tabsSectionRef = useRef<HTMLDivElement | null>(null);
 
+  const baseWeight = getBaseWeight(product);
   const selectedVariant =
     liveVariants.find((v) => v.id === selectedVariantId) ??
+    liveVariants.find((v) => v.weightValue === baseWeight && v.stock > 0) ??
+    liveVariants.find((v) => v.weightValue === baseWeight) ??
     liveVariants.find((v) => v.stock > 0) ??
     liveVariants[0] ??
     null;
@@ -204,7 +208,13 @@ export function ProductDetailContent({
     const otherAdmin = adminProducts.find(
       (p) => p.slug === targetProduct.id || p.id === targetProduct.id,
     );
-    const otherVar = otherAdmin ? getActiveVariants(otherAdmin)[0] : null;
+    const otherVariants = otherAdmin ? getActiveVariants(otherAdmin) : [];
+    const otherBaseWeight = getBaseWeight(targetProduct);
+    const otherVar =
+      otherVariants.find((v) => v.weightValue === otherBaseWeight) ??
+      otherVariants.find((v) => v.stock > 0) ??
+      otherVariants[0] ??
+      null;
     const resolvedWeight = weight ?? getBaseWeight(targetProduct);
     const { price: unitPrice } = getPricingForWeight(targetProduct, resolvedWeight);
     setItemQuantity(
@@ -228,6 +238,13 @@ export function ProductDetailContent({
     setActiveTab("reviews");
     tabsSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
+
+  // One consistent count everywhere: the approved reviews actually listed
+  // in the reviews tab (not the catalog aggregate, e.g. ۱۲۲ vs ۱).
+  const { reviews: allReviews } = useProductReviews();
+  const approvedReviewCount = allReviews.filter(
+    (r) => r.status === "approved" && r.productId === product.id,
+  ).length;
 
   const badgeIcon =
     product.badge?.icon === "flame" ? (
@@ -299,7 +316,7 @@ export function ProductDetailContent({
                     ))}
                   </span>
                   <span className="font-bold text-text-primary tabular-nums">
-                    {toPersianDigits(product.reviewCount)} نظر مشتری
+                    {toPersianDigits(approvedReviewCount)} نظر مشتری
                   </span>
                   <span className="tabular-nums">
                     ({toPersianDigits(product.rating)})
@@ -545,13 +562,20 @@ export function ProductDetailContent({
                 title={item.title}
                 subtitle={item.subtitle}
                 price={item.price}
+                unit={formatWeight(getBaseWeight(item))}
                 originalPrice={item.originalPrice}
                 image={item.image}
                 imageFit={item.imageFit ?? "contain"}
                 imageWrapperClassName="bg-[#EEF3E4]"
                 href={item.href}
                 badge={item.badge}
-                quantity={quantitiesById[item.id] ?? 0}
+                quantity={
+                  quantitiesById[
+                    item.variants?.find(
+                      (v) => v.weight === getBaseWeight(item),
+                    )?.id ?? item.id
+                  ] ?? 0
+                }
                 onQuantityChange={(next) => handleSetCartQty(item, next)}
                 className="w-[262px] sm:w-[274px] shrink-0 snap-start lg:w-auto"
               />

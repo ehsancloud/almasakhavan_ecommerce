@@ -136,3 +136,9 @@ session for addresses + wishlist. Per-call statuses are in `setup.log`
 - Seeded product images are empty, so live products fall back to the
   category placeholder images; uploaded media resolves via the API origin
   (`next.config.ts` remotePatterns covers localhost:3001/9000).
+
+## Browser-test bugfix pass (2026-12-20)
+- Cart quantity double-count fixed both sides: frontend syncLiveCart replaces (DELETE /cart then POST items) and sends expectedTotal; backend checkout items[] replaces cart contents instead of merging/summing. Proven: order #10003 qty=1 total=330,000.
+- Payment callback 302-redirects to /checkout/success?order=<code>&status=paid|failed|canceled (FRONTEND_URL env on backend); success page handles paid/failed/canceled + clears cart on paid.
+- Cart shipping now matches checkout default method/threshold; header auth revalidates on navigation/focus; badges Persian; titles single-brand; card prices labelled with weight; review count consistent; checkout sections renumbered; shipping eta deduped.
+- Admin/POS live stats derived from live data (no sample baselines in live mode), sample badge/notifications hidden live, order codes single #, POS link in admin sidebar, Jalali dates cleaned, POS parties list API-backed with derived stats. Seeded parties in DB remain data.

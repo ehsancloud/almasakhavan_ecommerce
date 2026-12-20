@@ -1,5 +1,6 @@
 "use client";
 
+import { IS_LIVE_API } from "@/config/env";
 import { SITE_CONTACT } from "@/data/site";
 import { usePersistedSetting } from "@/lib/admin/settings-store";
 import {
@@ -169,7 +170,40 @@ export interface InStoreReportSummary {
   status: "ready";
 }
 
+/* Live-mode helpers: Tehran calendar day/month keys for "today"/"this month". */
+const tehranDayFormatter = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Asia/Tehran",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
+
+function tehranDayKey(value: string | Date): string {
+  const date = value instanceof Date ? value : new Date(value);
+  return Number.isNaN(date.getTime()) ? "" : tehranDayFormatter.format(date);
+}
+
+function isTodayTehran(iso: string): boolean {
+  return tehranDayKey(iso) === tehranDayKey(new Date());
+}
+
+function isThisMonthTehran(iso: string): boolean {
+  const key = tehranDayKey(iso);
+  return key !== "" && key.slice(0, 7) === tehranDayKey(new Date()).slice(0, 7);
+}
+
 export function getInStoreSalesStats(invoices: readonly InStoreInvoice[]) {
+  if (IS_LIVE_API) {
+    const today = invoices.filter((i) => isTodayTehran(i.date));
+    return {
+      todaySalesAmount: today.reduce((sum, i) => sum + i.total, 0),
+      todayInvoiceCount: today.length,
+      settledCount: invoices.filter((i) => i.status === "settled").length,
+      receivableBalance: invoices
+        .filter((i) => i.status === "pending")
+        .reduce((sum, i) => sum + i.total, 0),
+    };
+  }
   const baseCount = INITIAL_IN_STORE_INVOICES.length;
   const baseSettled = INITIAL_IN_STORE_INVOICES.filter((i) => i.status === "settled").length;
   const basePendingSum = INITIAL_IN_STORE_INVOICES.filter((i) => i.status === "pending").reduce(
@@ -205,6 +239,18 @@ export function getInStoreSalesStats(invoices: readonly InStoreInvoice[]) {
 }
 
 export function getInStoreCustomerStats(customers: readonly InStoreCustomer[]) {
+  if (IS_LIVE_API) {
+    return {
+      activeCount: customers.filter((c) => c.status === "active").length,
+      newThisMonth: customers.filter((c) => isThisMonthTehran(c.createdAt))
+        .length,
+      // Repeat-buyer count is not derivable from the party list alone.
+      repeatCustomers: 0,
+      totalDebtBalance: customers
+        .filter((c) => c.balanceType === "debtor")
+        .reduce((sum, c) => sum + c.balance, 0),
+    };
+  }
   const baseActive = INITIAL_IN_STORE_CUSTOMERS.filter((c) => c.status === "active").length;
   const baseDebt = INITIAL_IN_STORE_CUSTOMERS.filter((c) => c.balanceType === "debtor").reduce(
     (sum, c) => sum + c.balance,
@@ -237,6 +283,18 @@ export function getInStorePurchaseStats(
   purchases: readonly WholesalePurchase[],
   suppliers: readonly Supplier[],
 ) {
+  if (IS_LIVE_API) {
+    return {
+      monthlyAmount: purchases
+        .filter((p) => isThisMonthTehran(p.date))
+        .reduce((sum, p) => sum + p.total, 0),
+      purchaseCount: purchases.length,
+      supplierCount: suppliers.length,
+      payableBalance: purchases
+        .filter((p) => p.status === "pending")
+        .reduce((sum, p) => sum + p.total, 0),
+    };
+  }
   const baseTotal = INITIAL_WHOLESALE_PURCHASES.reduce((sum, p) => sum + p.total, 0);
   const basePending = INITIAL_WHOLESALE_PURCHASES.filter((p) => p.status === "pending").reduce(
     (sum, p) => sum + p.total,
@@ -270,6 +328,18 @@ export function getInStorePurchaseStats(
 }
 
 export function getInStoreCheckStats(checks: readonly InStoreCheck[]) {
+  if (IS_LIVE_API) {
+    return {
+      pendingCount: checks.filter((c) => c.status === "pending").length,
+      receivableAmount: checks
+        .filter((c) => c.type === "receivable")
+        .reduce((sum, c) => sum + c.amount, 0),
+      cashedCount: checks.filter((c) => c.status === "cashed").length,
+      dueThisWeekCount: checks.filter((c) =>
+        isCheckDueSoon(c.status, c.dueDate),
+      ).length,
+    };
+  }
   const basePending = INITIAL_IN_STORE_CHECKS.filter((c) => c.status === "pending").length;
   const baseCashed = INITIAL_IN_STORE_CHECKS.filter((c) => c.status === "cashed").length;
   const baseReceivable = INITIAL_IN_STORE_CHECKS.filter((c) => c.type === "receivable").reduce(
@@ -313,6 +383,26 @@ export function getInStorePaymentStats(
   payments: readonly InStorePayment[],
   customers: readonly InStoreCustomer[],
 ) {
+  if (IS_LIVE_API) {
+    return {
+      todayTotal: payments
+        .filter((p) => isTodayTehran(p.date))
+        .reduce((sum, p) => sum + p.amount, 0),
+      monthlyReceived: payments
+        .filter(
+          (p) =>
+            p.direction === "receive_from_customer" &&
+            isThisMonthTehran(p.date),
+        )
+        .reduce((sum, p) => sum + p.amount, 0),
+      paidToSuppliers: payments
+        .filter((p) => p.direction === "pay_to_supplier")
+        .reduce((sum, p) => sum + p.amount, 0),
+      customerBalance: customers
+        .filter((c) => c.balanceType === "debtor")
+        .reduce((sum, c) => sum + c.balance, 0),
+    };
+  }
   const sumBy = (list: readonly InStorePayment[], dir?: PaymentDirection) =>
     list
       .filter((p) => (dir ? p.direction === dir : true))

@@ -12,6 +12,7 @@ import {
   type HomeProductItem,
 } from "@/data/home";
 import { cn } from "@/lib/cn";
+import { formatWeight } from "@/data/products";
 
 export interface CategoryProductsSectionProps {
   title?: string;
@@ -93,6 +94,7 @@ export function CategoryProductsSection({
                 title={product.title}
                 subtitle={product.subtitle}
                 price={product.price}
+                unit={formatWeight(product.weightGrams ?? 5000)}
                 originalPrice={product.originalPrice}
                 image={product.image}
                 imageFit={product.imageFit ?? "contain"}

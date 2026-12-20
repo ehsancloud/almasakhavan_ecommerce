@@ -63,7 +63,7 @@ function parseDigits(value: string): number {
 }
 
 function formatPrefixedCode(rawCode: string, prefix: string): string {
-  const numeric = rawCode.replace(/^[A-Za-z-]+/, "");
+  const numeric = rawCode.replace(/^#+/, "").replace(/^[A-Za-z-]+/, "");
   return `${prefix}${numeric || rawCode}`;
 }
 
@@ -455,7 +455,7 @@ function SaleFormInner({
     setIsSaving(false);
     onDone();
     if (createdCheck) {
-      return `فاکتور ${formatInvoiceCode(code)} و چک در انتظار #${toPersianDigits(createdCheck.checkNumber)} ثبت شدند.`;
+      return `فاکتور ${formatInvoiceCode(code)} و چک در انتظار #${toPersianDigits(createdCheck.checkNumber.replace(/^#+/, ""))} ثبت شدند.`;
     }
     return isEdit
       ? `فاکتور ${formatInvoiceCode(code)} با موفقیت ویرایش شد.`

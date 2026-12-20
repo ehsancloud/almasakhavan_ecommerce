@@ -7,6 +7,7 @@ import { HorizontalScrollTrack } from "@/components/ui/horizontal-scroll-track";
 import { SectionHeading } from "@/components/ui/section-heading";
 import { BEST_SELLER_PRODUCTS, type HomeProductItem } from "@/data/home";
 import { cn } from "@/lib/cn";
+import { formatWeight } from "@/data/products";
 
 export interface BestSellersSectionProps {
   title?: string;
@@ -51,6 +52,7 @@ export function BestSellersSection({
             title={product.title}
             subtitle={product.subtitle}
             price={product.price}
+            unit={formatWeight(product.weightGrams ?? 5000)}
             originalPrice={product.originalPrice}
             image={product.image}
             imageFit={product.imageFit ?? "contain"}

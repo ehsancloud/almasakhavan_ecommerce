@@ -250,7 +250,7 @@ export function UnifiedCustomerProfile({
                         <tr key={ord.code} className="hover:bg-background/60">
                           <td className="px-5 py-3.5">
                             <Link
-                              href={`/admin/orders/${ord.code}`}
+                              href={`/admin/orders/${ord.code.replace(/^#+/, "")}`}
                               dir="ltr"
                               className="font-mono text-xs font-bold text-brand-primary hover:text-brand-dark"
                             >

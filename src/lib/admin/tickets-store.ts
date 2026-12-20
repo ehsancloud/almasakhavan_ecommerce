@@ -336,7 +336,7 @@ export function addAdminTicketReply(
       template: "ticket_reply",
       variables: {
         name: target.customerName,
-        ticket_number: `#${toPersianDigits(target.code)}`,
+        ticket_number: `#${toPersianDigits(target.code.replace(/^#+/, ""))}`,
         subject: target.subject,
       },
     });
@@ -406,6 +406,15 @@ export function getTicketStats(items: readonly AdminTicket[]) {
   const count = (list: readonly AdminTicket[], status: AdminTicketStatus) =>
     list.filter((t) => t.status === status).length;
 
+  if (IS_LIVE_API) {
+    return {
+      total: items.length,
+      pendingReply: count(items, "pending_review"),
+      answered: count(items, "answered"),
+      avgResponseLabel: "—",
+    };
+  }
+
   return {
     total: TICKETS_BASELINE.total + (items.length - INITIAL_ADMIN_TICKETS.length),
     pendingReply:
@@ -419,7 +428,7 @@ export function getTicketStats(items: readonly AdminTicket[]) {
 }
 
 export function formatTicketNumber(code: string): string {
-  return `#${toPersianDigits(code)}`;
+  return `#${toPersianDigits(code.replace(/^#+/, ""))}`;
 }
 
 function subscribe(listener: () => void) {

@@ -26,11 +26,12 @@ export function sumLineItems(items: readonly InStoreLineItem[]): number {
 }
 
 export function formatInvoiceCode(code: string): string {
-  return `#${code}`;
+  // Backend codes may already carry a leading "#"; always show exactly one.
+  return `#${code.replace(/^#+/, "")}`;
 }
 
 export function formatCheckNumber(checkNumber: string): string {
-  return `#${toPersianDigits(checkNumber)}`;
+  return `#${toPersianDigits(checkNumber.replace(/^#+/, ""))}`;
 }
 
 function extractTrailingNumber(value: string, fallback: number): number {

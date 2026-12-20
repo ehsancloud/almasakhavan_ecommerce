@@ -31,6 +31,10 @@ import {
   REPORTS_BASELINE,
 } from "@/lib/admin/reports-data";
 import type { SalesReportRow } from "@/lib/admin/stage4-types";
+import { useAdminOrders } from "@/lib/admin/orders-store";
+import { useAdminProducts } from "@/lib/admin/products-store";
+import { useAdminCustomers } from "@/lib/admin/customers-store";
+import { IS_LIVE_API } from "@/config/env";
 
 const REPORT_STATUS_OPTIONS = [
   { value: "active", label: "فعال" },
@@ -44,12 +48,56 @@ const REPORT_STATUS_OPTIONS = [
 export function AdminReportsView() {
   const toast = useToast();
   const [selected, setSelected] = useState<SalesReportRow | null>(null);
+  const { orders } = useAdminOrders();
+  const { products } = useAdminProducts();
+  const { customers } = useAdminCustomers();
+
+  // Live mode: derive the report from live-synced orders/products/customers.
+  const liveRows = useMemo<SalesReportRow[]>(() => {
+    const revenueOf = (salesCount: number, price: number) =>
+      salesCount * price;
+    const totalRevenue = products.reduce(
+      (sum, p) => sum + revenueOf(p.salesCount, p.price),
+      0,
+    );
+    return products
+      .map((product) => {
+        const revenue = revenueOf(product.salesCount, product.price);
+        return {
+          id: `rpt-${product.id}`,
+          productId: product.id,
+          productName: product.name,
+          categoryLabel: product.categoryLabel,
+          image: product.image,
+          unitPrice: product.price,
+          unitsSold: product.salesCount,
+          revenue,
+          sharePercent:
+            totalRevenue > 0 ? Math.round((revenue / totalRevenue) * 100) : 0,
+          status:
+            product.stock <= 0
+              ? ("out_of_stock" as const)
+              : product.stock <= 5
+                ? ("low_stock" as const)
+                : ("active" as const),
+        };
+      })
+      .sort((a, b) => b.revenue - a.revenue);
+  }, [products]);
+
+  const rows = IS_LIVE_API ? liveRows : PRODUCT_SALES_REPORT;
+  const liveTotalSales = orders.reduce((sum, order) => sum + order.total, 0);
+  const liveNewCustomers = customers.filter(
+    (c) =>
+      new Date(c.joinedAt).getTime() >=
+      new Date().getTime() - 30 * 24 * 60 * 60 * 1000,
+  ).length;
 
   const stats = useMemo<AdminStatCardProps[]>(
     () => [
       {
         title: "فروش کل",
-        value: REPORTS_BASELINE.totalSales,
+        value: IS_LIVE_API ? liveTotalSales : REPORTS_BASELINE.totalSales,
         unit: "تومان",
         growthPercent: 22,
         progress: 88,
@@ -58,7 +106,7 @@ export function AdminReportsView() {
       },
       {
         title: "تعداد سفارش",
-        value: REPORTS_BASELINE.totalOrders,
+        value: IS_LIVE_API ? orders.length : REPORTS_BASELINE.totalOrders,
         growthPercent: 11,
         progress: 76,
         tone: "info",
@@ -66,7 +114,11 @@ export function AdminReportsView() {
       },
       {
         title: "میانگین سبد",
-        value: REPORTS_BASELINE.avgCartValue,
+        value: IS_LIVE_API
+          ? orders.length > 0
+            ? Math.round(liveTotalSales / orders.length)
+            : 0
+          : REPORTS_BASELINE.avgCartValue,
         unit: "تومان",
         growthPercent: 7,
         progress: 69,
@@ -75,14 +127,14 @@ export function AdminReportsView() {
       },
       {
         title: "مشتری جدید",
-        value: REPORTS_BASELINE.newCustomers,
+        value: IS_LIVE_API ? liveNewCustomers : REPORTS_BASELINE.newCustomers,
         growthPercent: 18,
         progress: 64,
         tone: "warning",
         icon: <UsersIcon className="h-5 w-5" />,
       },
     ],
-    [],
+    [orders.length, liveTotalSales, liveNewCustomers],
   );
 
   const columns = useMemo<AdminTableColumn<SalesReportRow>[]>(
@@ -161,7 +213,7 @@ export function AdminReportsView() {
   );
 
   const handleExport = () => {
-    exportSalesReportCsv(PRODUCT_SALES_REPORT);
+    exportSalesReportCsv(rows);
     toast.success("فایل خروجی گزارش فروش دانلود شد.");
   };
 
@@ -183,7 +235,7 @@ export function AdminReportsView() {
         stats={stats}
         listTitle="گزارش فروش محصولات"
         listSubtitle="مقایسه تعداد فروش، درآمد و سهم درصدی هر محصول از کل فروش"
-        items={PRODUCT_SALES_REPORT}
+        items={rows}
         columns={columns}
         getRowKey={(item) => item.id}
         getSearchText={(item) => `${item.productName} ${item.categoryLabel}`}

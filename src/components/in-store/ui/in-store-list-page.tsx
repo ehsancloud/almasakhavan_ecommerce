@@ -20,6 +20,7 @@ import {
 import { toPersianDigits } from "@/lib/in-store/format";
 import type { InStoreDateRangeKey } from "@/lib/in-store/types";
 import { cn } from "@/lib/cn";
+import { IS_LIVE_API } from "@/config/env";
 
 export interface InStoreTableColumn<T> {
   key: string;
@@ -326,8 +327,10 @@ export function InStoreListPage<T>({
               totalItems={result.total}
               pageSize={result.pageSize}
               onPageChange={setPage}
-              formatSummary={(from, to) =>
-                `نمایش ${toPersianDigits(from)} تا ${toPersianDigits(to)} از داده‌های نمونه`
+              formatSummary={(from, to, total) =>
+                IS_LIVE_API
+                  ? `نمایش ${toPersianDigits(from)} تا ${toPersianDigits(to)} از ${toPersianDigits(total)} مورد`
+                  : `نمایش ${toPersianDigits(from)} تا ${toPersianDigits(to)} از داده‌های نمونه`
               }
             />
           </>

@@ -21,7 +21,7 @@ export async function generateMetadata({
 
   if (!product) {
     return {
-      title: "محصول یافت نشد | الماس اخوان",
+      title: "محصول یافت نشد",
     };
   }
 

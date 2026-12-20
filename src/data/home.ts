@@ -1,6 +1,7 @@
 import type { ProductBadgeConfig } from "@/components/product/product-card";
 import {
   CATALOG_PRODUCTS,
+  getBaseWeight,
   getCategoryDisplayName,
   type ProductCategory,
 } from "@/data/products";
@@ -202,7 +203,9 @@ export type HomeCategoryFilter = ProductCategory | "all";
 
 /** Converts a catalog product into the lightweight shape used by homepage carousels. */
 function toHomeProduct(product: (typeof CATALOG_PRODUCTS)[number]): HomeProductItem {
-  const defaultWeight = product.weights[0] ?? 1000;
+  // Price is the base-pack (۵ کیلوگرم) price, so the labelled/cart weight
+  // must be the base weight too — not the smallest pack.
+  const defaultWeight = getBaseWeight(product);
   return {
     id: product.id,
     title: product.title,

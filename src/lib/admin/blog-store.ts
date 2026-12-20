@@ -246,6 +246,15 @@ export function getBlogStats(items: readonly AdminBlogPost[]) {
   const count = (list: readonly AdminBlogPost[], status: AdminBlogStatus) =>
     list.filter((post) => post.status === status).length;
 
+  if (IS_LIVE_API) {
+    return {
+      total: items.length,
+      published: count(items, "published"),
+      draft: count(items, "draft"),
+      monthlyViews: items.reduce((sum, post) => sum + post.views, 0),
+    };
+  }
+
   return {
     total: BLOG_BASELINE.total + (items.length - INITIAL_ADMIN_BLOG_POSTS.length),
     published:

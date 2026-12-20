@@ -118,7 +118,7 @@ function RadioDot() {
  */
 export function CheckoutPageContent() {
   const router = useRouter();
-  const { items, totalCount, subtotal } = useCart();
+  const { items, totalCount, subtotal, clearCart } = useCart();
   const { user } = useAuth();
   const { customers: unifiedCustomers } = useUnifiedCustomers();
   const { activeMethods: shippingMethods } = useShippingMethods();
@@ -344,6 +344,11 @@ export function CheckoutPageContent() {
         const result = await placeLiveOrder({
           items: liveItems,
           shippingMethodId: selectedMethod.id,
+          // Total shown to the customer (server preview when available);
+          // backend 409s on mismatch instead of overcharging silently.
+          expectedTotal:
+            livePreview?.total ??
+            displaySubtotal + displayShipping - displayDiscount,
           address: {
             province: values.province,
             city: values.city,
@@ -368,6 +373,10 @@ export function CheckoutPageContent() {
         };
         saveLastOrder(snapshot);
         saveAccountOrder(snapshot, user?.id);
+        // Order created = cart converted server-side, so the local cart
+        // (and header badge) must not keep showing the purchased items,
+        // even if the gateway payment later fails/cancels.
+        clearCart();
         if (result.redirectUrl) {
           window.location.assign(result.redirectUrl);
         } else {
@@ -595,8 +604,7 @@ export function CheckoutPageContent() {
                           <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                             <span className="text-sm font-bold text-text-primary">{method.title}</span>
                             <span className="text-[11px] text-text-muted">
-                              {method.description}
-                              {method.eta ? ` · ${method.eta}` : ""}
+                              {[...new Set([method.description, method.eta].filter(Boolean))].join(" · ")}
                             </span>
                             {method.freeShippingThreshold && method.freeShippingThreshold > 0 && effectiveCost > 0 && (
                               <span className="text-[10px] font-bold text-brand-primary">
@@ -725,7 +733,7 @@ export function CheckoutPageContent() {
                 </SectionCard>
               )}
 
-              <SectionCard step={5} icon={<CreditCardIcon className="h-4 w-4" />} title="درگاه پرداخت آنلاین (زرین‌پال)">
+              <SectionCard step={IS_LIVE_API ? 6 : 5} icon={<CreditCardIcon className="h-4 w-4" />} title="درگاه پرداخت آنلاین (زرین‌پال)">
                 <div role="radiogroup" aria-label="درگاه پرداخت" className="grid grid-cols-1 gap-2.5">
                   {PAYMENT_GATEWAYS.filter((g) => g.id === "zarinpal").map((gateway) => (
                     <label key={gateway.id} className={cn(OPTION_CARD, "items-center")}>

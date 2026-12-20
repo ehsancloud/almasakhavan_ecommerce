@@ -66,11 +66,40 @@ function fallbackImage(categorySlug: string): string {
 
 const BADGE_LABELS: Record<string, string> = {
   POPULAR: "پرفروش‌ترین",
+  BEST_SELLER: "پرفروش",
+  BESTSELLER: "پرفروش",
   NEW: "جدید",
+  NEW_ARRIVAL: "جدید",
   DISCOUNT: "تخفیف ویژه",
+  SALE: "تخفیف ویژه",
   SPECIAL: "پیشنهاد ویژه",
+  SPECIAL_OFFER: "پیشنهاد ویژه",
+  FEATURED: "محصول ویژه",
+  PREMIUM: "ممتاز",
+  LIMITED: "تعداد محدود",
   ORGANIC: "ارگانیک",
 };
+
+/**
+ * Maps a backend badge value (enum string, or `{ label|type|name }` object)
+ * to a Persian label. Unknown ALL_CAPS enums are hidden instead of leaking
+ * raw backend values (e.g. BEST_SELLER) into the storefront.
+ */
+function mapBadgeLabel(raw: unknown): string | undefined {
+  const value =
+    typeof raw === "string"
+      ? raw
+      : raw && typeof raw === "object"
+        ? str(
+            (raw as Json).label,
+            str((raw as Json).type, str((raw as Json).name)),
+          )
+        : "";
+  if (!value) return undefined;
+  const mapped = BADGE_LABELS[value.toUpperCase()];
+  if (mapped) return mapped;
+  return /^[A-Z][A-Z0-9_]*$/.test(value) ? undefined : value;
+}
 
 /* ------------------------------------------------------------------ */
 /* Products / categories                                               */
@@ -128,7 +157,9 @@ export function mapBackendProduct(raw: Json): CatalogProduct {
     resolveMediaUrl(raw.image),
   ].filter((u): u is string => Boolean(u));
   const image = galleryRaw[0] ?? fallbackImage(category);
-  const badgeRaw = str((raw.badge as Json)?.label, str(asArray(raw.badges)[0] as unknown));
+  const badgeLabel =
+    mapBadgeLabel(raw.badge) ??
+    (Array.isArray(raw.badges) ? mapBadgeLabel(raw.badges[0]) : undefined);
   const specs = asArray(raw.specs);
   const origin =
     str(specs.find((s) => str(s.key).includes("محل"))?.value) || "شمال ایران";
@@ -152,8 +183,8 @@ export function mapBackendProduct(raw: Json): CatalogProduct {
     gallery: galleryRaw.length > 0 ? galleryRaw : [image],
     imageFit: "contain",
     href: `/products/${slug}`,
-    badge: badgeRaw
-      ? { label: BADGE_LABELS[badgeRaw] ?? badgeRaw, variant: "green" }
+    badge: badgeLabel
+      ? { label: badgeLabel, variant: "green" }
       : undefined,
     rating: num(raw.rating ?? raw.ratingAvg),
     reviewCount: num(raw.reviewCount),
@@ -425,19 +456,25 @@ export async function fetchLiveShippingMethods(): Promise<
   ShippingMethodRecord[]
 > {
   const res = await apiRequest<unknown>("/api/v1/shipping-methods");
-  return asArray(res).map((m, idx) => ({
-    id: str(m.id),
-    title: str(m.title, str(m.name)),
-    price: num(m.price ?? m.baseCost),
-    freeShippingThreshold:
-      m.freeShippingThreshold != null
-        ? num(m.freeShippingThreshold)
-        : undefined,
-    description: str(m.description, str(m.deliveryTimeText)),
-    eta: str(m.eta, str(m.deliveryTimeText)),
-    active: m.active !== false,
-    sortOrder: num(m.sortOrder, idx),
-  }));
+  return asArray(res).map((m, idx) => {
+    const eta = str(m.eta, str(m.deliveryTimeText));
+    const description = str(m.description);
+    return {
+      id: str(m.id),
+      title: str(m.title, str(m.name)),
+      price: num(m.price ?? m.baseCost),
+      freeShippingThreshold:
+        m.freeShippingThreshold != null
+          ? num(m.freeShippingThreshold)
+          : undefined,
+      // Backend often sends only deliveryTimeText; keep it in `eta` alone so
+      // checkout does not render the delivery time twice.
+      description: description && description !== eta ? description : "",
+      eta,
+      active: m.active !== false,
+      sortOrder: num(m.sortOrder, idx),
+    };
+  });
 }
 
 export interface CheckoutPreview {
@@ -489,6 +526,11 @@ export interface LiveOrderResult {
 export async function placeLiveOrder(input: {
   items: { variantId: string; quantity: number }[];
   shippingMethodId: string;
+  /**
+   * Preview total the customer saw; backend rejects (409) on mismatch
+   * instead of silently charging a different amount.
+   */
+  expectedTotal?: number;
   address: {
     province: string;
     city: string;
@@ -513,11 +555,18 @@ export async function placeLiveOrder(input: {
   };
 }
 
-/** Syncs local cart lines + coupon into the server cart before checkout. */
+/**
+ * Syncs local cart lines + coupon into the server cart before checkout.
+ * Replace semantics: the server cart is cleared first, because
+ * POST /cart/items increments quantities — without the DELETE, repeated
+ * submits (or a retry after a failed payment) would accumulate lines and
+ * double-count quantities in the created order.
+ */
 export async function syncLiveCart(
   items: { variantId: string; quantity: number }[],
   couponCode?: string | null,
 ): Promise<void> {
+  await apiRequest("/api/v1/cart", { method: "DELETE" });
   for (const item of items) {
     await apiRequest("/api/v1/cart/items", { method: "POST", body: item });
   }
@@ -526,5 +575,15 @@ export async function syncLiveCart(
       method: "POST",
       body: { code: couponCode },
     });
+  }
+}
+
+/** Clears the server cart after an order is created / paid (best effort). */
+export async function clearLiveCart(): Promise<void> {
+  try {
+    await apiRequest("/api/v1/cart", { method: "DELETE" });
+  } catch {
+    // Order creation already converted the cart server-side; a failed
+    // clear must never block the payment return flow.
   }
 }
