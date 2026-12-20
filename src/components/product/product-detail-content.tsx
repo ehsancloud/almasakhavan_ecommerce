@@ -2,7 +2,7 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ArrowLeftIcon,
   CartIcon,
@@ -44,6 +44,8 @@ import {
   useAdminProducts,
 } from "@/lib/admin/products-store";
 import { cn } from "@/lib/cn";
+import { IS_LIVE_API } from "@/config/env";
+import { fetchLiveProduct, fetchLiveProducts } from "@/lib/live-api";
 import {
   calculateDiscountPercent,
   formatPrice,
@@ -75,7 +77,29 @@ const MINI_TRUST_ITEMS = [
 /**
  * Complete responsive single-product view with gallery, cart controls, tabs, similar products, and CTA banner.
  */
-export function ProductDetailContent({ product }: ProductDetailContentProps) {
+export function ProductDetailContent({
+  product: initialProduct,
+}: ProductDetailContentProps) {
+  const [liveProduct, setLiveProduct] = useState<CatalogProduct | null>(null);
+  const [liveSimilar, setLiveSimilar] = useState<CatalogProduct[] | null>(null);
+  const product = liveProduct ?? initialProduct;
+
+  useEffect(() => {
+    if (!IS_LIVE_API) return;
+    let cancelled = false;
+    fetchLiveProduct(initialProduct.id).then((fetched) => {
+      if (!cancelled && fetched) setLiveProduct(fetched);
+    });
+    fetchLiveProducts()
+      .then((products) => {
+        if (!cancelled && products.length > 0) setLiveSimilar(products);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [initialProduct.id]);
+
   const { totalCount, quantitiesById, setItemQuantity } = useCart();
   const { products: adminProducts } = useAdminProducts();
 
@@ -122,11 +146,12 @@ export function ProductDetailContent({ product }: ProductDetailContentProps) {
     currentOriginalPrice,
   );
 
+  const similarSource = liveSimilar ?? CATALOG_PRODUCTS;
   const similarProducts = [
-    ...CATALOG_PRODUCTS.filter(
+    ...similarSource.filter(
       (item) => item.id !== product.id && item.category === product.category,
     ),
-    ...CATALOG_PRODUCTS.filter(
+    ...similarSource.filter(
       (item) => item.id !== product.id && item.category !== product.category,
     ),
   ].slice(0, 4);

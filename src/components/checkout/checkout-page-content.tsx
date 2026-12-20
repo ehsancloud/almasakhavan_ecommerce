@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { CheckoutSteps } from "@/components/checkout/checkout-steps";
 import { CheckoutSummaryCard } from "@/components/checkout/checkout-summary-card";
 import { SelectField, TextAreaField, TextField } from "@/components/checkout/checkout-fields";
@@ -59,6 +59,14 @@ import {
   type OrderSnapshot,
 } from "@/lib/order";
 import { initiatePayment } from "@/lib/payment";
+import { IS_LIVE_API } from "@/config/env";
+import {
+  placeLiveOrder,
+  previewLiveCheckout,
+  syncLiveCart,
+  validateLiveCoupon,
+  type CheckoutPreview,
+} from "@/lib/live-api";
 import { saveAccountOrder } from "@/lib/account-orders";
 
 const FIELD_ORDER: (keyof CheckoutFormValues)[] = [
@@ -168,6 +176,69 @@ export function CheckoutPageContent() {
     ? getEffectiveShippingCost(selectedMethod, subtotal)
     : 0;
 
+  // Live mode: server reprices the cart (preview) and validates coupons.
+  const [livePreview, setLivePreview] = useState<CheckoutPreview | null>(null);
+  const [couponCode, setCouponCode] = useState("");
+  const [appliedCoupon, setAppliedCoupon] = useState<string | null>(null);
+  const [couponMessage, setCouponMessage] = useState<string | null>(null);
+  const [couponBusy, setCouponBusy] = useState(false);
+
+  const liveItems = items
+    .filter((item) => item.variantId)
+    .map((item) => ({
+      variantId: item.variantId as string,
+      quantity: item.quantity,
+    }));
+  const liveItemsKey = JSON.stringify(liveItems);
+
+  useEffect(() => {
+    if (!IS_LIVE_API || !selectedMethod || liveItems.length === 0) return;
+    let cancelled = false;
+    previewLiveCheckout({
+      items: JSON.parse(liveItemsKey) as typeof liveItems,
+      shippingMethodId: selectedMethod.id,
+      couponCode: appliedCoupon ?? undefined,
+    })
+      .then((preview) => {
+        if (!cancelled) setLivePreview(preview);
+      })
+      .catch(() => {
+        if (!cancelled) setLivePreview(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [liveItemsKey, selectedMethod?.id, appliedCoupon]);
+
+  const displaySubtotal = livePreview?.subtotal ?? subtotal;
+  const displayShipping = livePreview?.shippingCost ?? shippingCost;
+  const displayDiscount = livePreview?.discount ?? 0;
+
+  const handleApplyCoupon = async () => {
+    const code = couponCode.trim();
+    if (!code) return;
+    setCouponBusy(true);
+    setCouponMessage(null);
+    try {
+      const result = await validateLiveCoupon(code, displaySubtotal);
+      if (result.valid) {
+        setAppliedCoupon(code);
+        setCouponMessage("کد تخفیف با موفقیت اعمال شد.");
+      } else {
+        setAppliedCoupon(null);
+        setCouponMessage(result.message ?? "کد تخفیف معتبر نیست.");
+      }
+    } catch (err) {
+      setAppliedCoupon(null);
+      setCouponMessage(
+        err instanceof Error ? err.message : "کد تخفیف معتبر نیست.",
+      );
+    } finally {
+      setCouponBusy(false);
+    }
+  };
+
   const update = (key: keyof CheckoutFormValues, value: string) => {
     setDraft((prev) => ({ ...prev, [key]: value }));
     setErrors((prev) => (prev[key] ? { ...prev, [key]: undefined } : prev));
@@ -260,6 +331,58 @@ export function CheckoutPageContent() {
     const cleanMobile = toCanonicalMobile(values.mobile) ?? toEnglishDigits(values.mobile).replace(/\s|-/g, "");
     const cleanPostal = toEnglishDigits(values.postalCode).replace(/\s|-/g, "");
     const fullName = `${values.firstName} ${values.lastName}`.trim();
+
+    if (IS_LIVE_API) {
+      if (liveItems.length === 0) {
+        setSubmitError("سبد خرید شما محصول قابل سفارشی ندارد؛ از فروشگاه دوباره انتخاب کنید.");
+        return;
+      }
+      setSubmitError(null);
+      setIsPaying(true);
+      try {
+        await syncLiveCart(liveItems, appliedCoupon);
+        const result = await placeLiveOrder({
+          items: liveItems,
+          shippingMethodId: selectedMethod.id,
+          address: {
+            province: values.province,
+            city: values.city,
+            fullAddress: values.address,
+            postalCode: cleanPostal,
+            receiverName: fullName,
+            receiverMobile: cleanMobile,
+          },
+          note: values.notes || undefined,
+        });
+        const snapshot: OrderSnapshot = {
+          code: result.orderCode,
+          createdAt: new Date().toISOString(),
+          items,
+          subtotal: displaySubtotal,
+          shippingCost: displayShipping,
+          total: result.total,
+          shippingMethodId: selectedMethod.id,
+          shippingMethodTitle: selectedMethod.title,
+          gatewayId,
+          customer: { ...values, mobile: cleanMobile, postalCode: cleanPostal },
+        };
+        saveLastOrder(snapshot);
+        saveAccountOrder(snapshot, user?.id);
+        if (result.redirectUrl) {
+          window.location.assign(result.redirectUrl);
+        } else {
+          router.push(`/checkout/success?code=${encodeURIComponent(result.orderCode)}`);
+        }
+      } catch (err) {
+        setIsPaying(false);
+        setSubmitError(
+          err instanceof Error
+            ? err.message
+            : "ثبت سفارش انجام نشد. لطفاً دوباره تلاش کنید.",
+        );
+      }
+      return;
+    }
 
     // Ensure unified customer record exists and carries the latest channel & address (D02 / D03).
     const { customer: unifiedCustomer } = upsertUnifiedCustomerByMobile({
@@ -576,6 +699,32 @@ export function CheckoutPageContent() {
                 )}
               </SectionCard>
 
+              {IS_LIVE_API && (
+                <SectionCard step={5} icon={<CreditCardIcon className="h-4 w-4" />} title="کد تخفیف">
+                  <div className="flex flex-col gap-2">
+                    <div className="flex gap-2">
+                      <input
+                        value={couponCode}
+                        onChange={(e) => setCouponCode(e.target.value)}
+                        placeholder="کد تخفیف را وارد کنید"
+                        className="h-11 flex-1 rounded-xl border border-border-subtle bg-white px-3 text-sm outline-none focus:border-brand-primary"
+                      />
+                      <Button
+                        type="button"
+                        size="sm"
+                        isLoading={couponBusy}
+                        onClick={handleApplyCoupon}
+                      >
+                        اعمال کد
+                      </Button>
+                    </div>
+                    {couponMessage && (
+                      <p className="text-xs font-bold text-brand-dark">{couponMessage}</p>
+                    )}
+                  </div>
+                </SectionCard>
+              )}
+
               <SectionCard step={5} icon={<CreditCardIcon className="h-4 w-4" />} title="درگاه پرداخت آنلاین (زرین‌پال)">
                 <div role="radiogroup" aria-label="درگاه پرداخت" className="grid grid-cols-1 gap-2.5">
                   {PAYMENT_GATEWAYS.filter((g) => g.id === "zarinpal").map((gateway) => (
@@ -617,8 +766,9 @@ export function CheckoutPageContent() {
 
             <CheckoutSummaryCard
               items={items}
-              subtotal={subtotal}
-              shippingCost={shippingCost}
+              subtotal={displaySubtotal}
+              shippingCost={displayShipping}
+              discount={displayDiscount}
               isPaying={isPaying}
               className="lg:sticky lg:top-24"
             />

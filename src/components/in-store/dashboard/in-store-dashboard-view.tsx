@@ -2,7 +2,7 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   AlertTriangleIcon,
   ArrowLeftIcon,
@@ -50,6 +50,8 @@ import {
   useWholesaleRequests,
 } from "@/lib/wholesale/store";
 import { cn } from "@/lib/cn";
+import { IS_LIVE_API } from "@/config/env";
+import { fetchPosDashboard } from "@/lib/live-api";
 
 type ChartPeriod = "monthly" | "quarterly";
 
@@ -368,6 +370,25 @@ export function InStoreDashboardView() {
   const newWholesaleCount = countNewWholesaleRequests(wholesaleRequests);
 
   const [period, setPeriod] = useState<ChartPeriod>("monthly");
+  const [livePos, setLivePos] = useState<Record<string, unknown> | null>(null);
+
+  useEffect(() => {
+    if (!IS_LIVE_API) return;
+    let cancelled = false;
+    fetchPosDashboard()
+      .then((data) => {
+        if (!cancelled) setLivePos(data);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const liveNum = (key: string): number | null =>
+    livePos && typeof livePos[key] === "number"
+      ? (livePos[key] as number)
+      : null;
 
   const salesStats = useMemo(() => getInStoreSalesStats(invoices), [invoices]);
   const checkStats = useMemo(() => getInStoreCheckStats(checks), [checks]);
@@ -444,7 +465,7 @@ export function InStoreDashboardView() {
       >
         <InStoreStatCard
           title="فروش حضوری امروز"
-          value={salesStats.todaySalesAmount}
+          value={liveNum("todaySales") ?? salesStats.todaySalesAmount}
           unit="تومان"
           growthLabel="رشد ۱۵٪"
           variant="green"
@@ -452,7 +473,7 @@ export function InStoreDashboardView() {
         />
         <InStoreStatCard
           title="چک‌های در انتظار"
-          value={checkStats.pendingCount}
+          value={liveNum("pendingCheques") ?? checkStats.pendingCount}
           unit="فقره"
           growthLabel="سررسید نزدیک"
           growthTone="warning"
@@ -461,7 +482,7 @@ export function InStoreDashboardView() {
         />
         <InStoreStatCard
           title="پرداخت‌های امروز"
-          value={paymentStats.todayTotal}
+          value={liveNum("todayPayments") ?? paymentStats.todayTotal}
           unit="تومان"
           growthLabel="رشد ۱۲٪"
           variant="blue"
@@ -469,7 +490,7 @@ export function InStoreDashboardView() {
         />
         <InStoreStatCard
           title="مشتریان فعال"
-          value={customerStats.activeCount}
+          value={liveNum("activeCustomers") ?? customerStats.activeCount}
           unit="نفر"
           growthLabel="رشد ۸٪"
           variant="purple"

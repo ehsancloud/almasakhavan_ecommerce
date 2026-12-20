@@ -40,6 +40,7 @@ import {
 } from "@/lib/admin/permissions";
 import { canAccessInStorePath } from "@/lib/in-store/permissions";
 import { IS_SMS_MOCK_MODE, maskMobileNumber, MOCK_OTP_CODE } from "@/lib/sms/provider";
+import { IS_LIVE_API } from "@/config/env";
 import type { AdminRole } from "@/lib/admin/types";
 
 function resolveAllowedDestination(role: AdminRole, nextPath: string | null) {
@@ -316,7 +317,8 @@ export function AdminLoginForm() {
           </form>
         )}
 
-        {/* Quick demo guide */}
+        {/* Quick demo guide (mock mode only; never shown against the live backend) */}
+        {!IS_LIVE_API && (
         <div className="mt-6 rounded-2xl border border-border-subtle bg-background/70 p-3.5 text-[11px] text-text-muted">
           <p className="mb-2 font-bold text-brand-dark">حساب‌های نمونه‌ی تست (کد OTP: ۱۲۳۴۵۶):</p>
           <ul className="flex flex-col gap-1.5">
@@ -332,6 +334,7 @@ export function AdminLoginForm() {
             ))}
           </ul>
         </div>
+        )}
 
         <div className="mt-4 text-center">
           <Link

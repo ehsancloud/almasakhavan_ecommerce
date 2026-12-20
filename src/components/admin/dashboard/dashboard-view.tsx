@@ -2,7 +2,7 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import {
   ArrowLeftIcon,
   BookOpenIcon,
@@ -45,6 +45,11 @@ import { getProductStats, useAdminProducts } from "@/lib/admin/products-store";
 import { formatTicketNumber, useAdminTickets } from "@/lib/admin/tickets-store";
 import { useDashboardMode } from "@/lib/admin/use-permissions";
 import { cn } from "@/lib/cn";
+import { IS_LIVE_API } from "@/config/env";
+import {
+  fetchAdminDashboardSummary,
+  type AdminDashboardSummary,
+} from "@/lib/live-api";
 
 const ACTIVITY_DOT_CLASS: Record<RecentActivityItem["tone"], string> = {
   primary: "bg-brand-primary",
@@ -254,6 +259,21 @@ export function AdminDashboardView() {
   const { products } = useAdminProducts();
   const { posts } = useAdminBlogPosts();
   const { tickets } = useAdminTickets();
+  const [liveSummary, setLiveSummary] =
+    useState<AdminDashboardSummary | null>(null);
+
+  useEffect(() => {
+    if (!IS_LIVE_API) return;
+    let cancelled = false;
+    fetchAdminDashboardSummary()
+      .then((summary) => {
+        if (!cancelled) setLiveSummary(summary);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   if (!user) return null;
 
@@ -553,24 +573,24 @@ export function AdminDashboardView() {
         className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 xl:grid-cols-4 xl:gap-4"
       >
         <AdminStatCard
-          title="تعداد مشتریان"
-          value={2480}
+          title={liveSummary ? "مشتریان جدید (۳۰ روز)" : "تعداد مشتریان"}
+          value={liveSummary?.newCustomers30d ?? 2480}
           growthPercent={14}
           progress={78}
           tone="primary"
           icon={<UsersIcon className="h-5 w-5" />}
         />
         <AdminStatCard
-          title="تعداد سفارشات"
-          value={1275}
+          title={liveSummary ? "سفارشات (۳۰ روز)" : "تعداد سفارشات"}
+          value={liveSummary?.orders30d ?? 1275}
           growthPercent={11}
           progress={71}
           tone="info"
           icon={<ReceiptIcon className="h-5 w-5" />}
         />
         <AdminStatCard
-          title="کل فروش"
-          value={68950000}
+          title={liveSummary ? "فروش (۳۰ روز)" : "کل فروش"}
+          value={liveSummary?.sales30d ?? 68950000}
           unit="تومان"
           growthPercent={22}
           progress={86}

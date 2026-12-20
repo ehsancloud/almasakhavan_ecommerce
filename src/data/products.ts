@@ -46,12 +46,21 @@ export interface CatalogProduct {
   reviewCount: number;
   origin: string;
   highlights: string[];
+  /** Live backend variants (present in live mode); authoritative per-weight pricing/stock. */
+  variants?: {
+    id: string;
+    weight: number;
+    price: number;
+    originalPrice?: number;
+    stock: number;
+    sku?: string;
+  }[];
   /** Packaging/processing note shown in the features tab; defaults to rice-specific copy. */
   processingNote?: string;
 }
 
-export const PRICE_MIN = 150000;
-export const PRICE_MAX = 500000;
+export const PRICE_MIN = 50000;
+export const PRICE_MAX = 3000000;
 export const PRICE_STEP = 5000;
 
 export const PRODUCT_CATEGORY_OPTIONS: { value: ProductCategory; label: string }[] = [
@@ -162,9 +171,13 @@ export interface WeightPricing {
  * so both the payable and the struck-through price keep the same discount ratio.
  */
 export function getPricingForWeight(
-  product: Pick<CatalogProduct, "weights" | "price" | "originalPrice">,
+  product: Pick<CatalogProduct, "weights" | "price" | "originalPrice" | "variants">,
   weight: RiceWeight,
 ): WeightPricing {
+  const variant = product.variants?.find((v) => v.weight === weight);
+  if (variant) {
+    return { price: variant.price, originalPrice: variant.originalPrice };
+  }
   const baseWeight = getBaseWeight(product);
 
   if (weight === baseWeight || baseWeight <= 0) {

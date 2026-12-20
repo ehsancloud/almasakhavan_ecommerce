@@ -1,7 +1,9 @@
 "use client";
 
-import { useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import { INITIAL_ADMIN_ORDERS } from "@/lib/admin/orders-store";
+import { IS_LIVE_API } from "@/config/env";
+import { fetchLiveShippingMethods } from "@/lib/live-api";
 
 /**
  * DYNAMIC SHIPPING METHODS STORE — single source of truth for D04 / A07.
@@ -162,6 +164,20 @@ function getShippingSnapshot(): string {
 }
 
 export function useShippingMethods() {
+  useEffect(() => {
+    if (!IS_LIVE_API) return;
+    let cancelled = false;
+    fetchLiveShippingMethods()
+      .then((methods) => {
+        if (!cancelled && methods.length > 0) writeShippingMethods(methods);
+      })
+      .catch(() => {
+        // Keep cached/mock methods when backend is unreachable.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
   const raw = useSyncExternalStore(
     subscribeShipping,
     getShippingSnapshot,

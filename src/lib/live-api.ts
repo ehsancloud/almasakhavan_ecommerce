@@ -1,0 +1,530 @@
+"use client";
+
+/**
+ * LIVE API WIRING — mappers + fetchers for `NEXT_PUBLIC_API_MODE=live`.
+ * Backend envelope is unwrapped in `@/api/client`; paginated calls return
+ * `{ data, meta }`. Everything here maps backend shapes onto the existing
+ * frontend domain types so components keep working unchanged.
+ */
+import { apiRequest } from "@/api/client";
+import { ENV } from "@/config/env";
+import type { CatalogProduct, ProductCategory } from "@/data/products";
+import { getCategoryLabel, isProductCategory } from "@/data/products";
+import type { HomeProductItem } from "@/data/home";
+import type { CategoryItem } from "@/data/home";
+import type { AdminProduct } from "@/lib/admin/catalog-types";
+import type { AdminOrder, AdminOrderStatus } from "@/lib/admin/crm-types";
+import type { DemoOrder, OrderStatus } from "@/lib/orders";
+import type { ShippingMethodRecord } from "@/lib/shipping/store";
+
+/* ------------------------------------------------------------------ */
+/* Helpers                                                             */
+/* ------------------------------------------------------------------ */
+
+type Json = Record<string, unknown>;
+
+function asArray(value: unknown): Json[] {
+  if (Array.isArray(value)) return value as Json[];
+  if (value && typeof value === "object") {
+    const data = (value as Json).data;
+    if (Array.isArray(data)) return data as Json[];
+  }
+  return [];
+}
+
+function num(value: unknown, fallback = 0): number {
+  const n = typeof value === "number" ? value : Number(value);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+function str(value: unknown, fallback = ""): string {
+  return typeof value === "string" && value.trim() ? value : fallback;
+}
+
+/** Resolves backend media paths (relative or absolute) to a browser URL. */
+export function resolveMediaUrl(raw: unknown): string | null {
+  const value = str(raw);
+  if (!value) return null;
+  if (/^https?:\/\//i.test(value)) return value;
+  const base = ENV.mediaBaseUrl || ENV.apiBaseUrl;
+  return `${base}${value.startsWith("/") ? "" : "/"}${value}`;
+}
+
+const CATEGORY_FALLBACK_IMAGES: Record<string, string> = {
+  tarom: "/دسته بندی (1).png",
+  hashemi: "/دسته بندی (2).png",
+  sadri: "/دسته بندی (3).png",
+  fajr: "/دسته بندی (4).png",
+  smoked: "/دسته بندی (2).png",
+  saffron: "/دسته بندی (3).png",
+  tea: "/دسته بندی (4).png",
+};
+
+function fallbackImage(categorySlug: string): string {
+  return CATEGORY_FALLBACK_IMAGES[categorySlug] ?? "/دسته بندی (1).png";
+}
+
+const BADGE_LABELS: Record<string, string> = {
+  POPULAR: "پرفروش‌ترین",
+  NEW: "جدید",
+  DISCOUNT: "تخفیف ویژه",
+  SPECIAL: "پیشنهاد ویژه",
+  ORGANIC: "ارگانیک",
+};
+
+/* ------------------------------------------------------------------ */
+/* Products / categories                                               */
+/* ------------------------------------------------------------------ */
+
+export interface LiveVariant {
+  id: string;
+  weight: number;
+  price: number;
+  originalPrice?: number;
+  stock: number;
+  sku?: string;
+}
+
+function mapVariants(raw: unknown): LiveVariant[] {
+  return asArray(raw)
+    .map((v) => ({
+      id: str(v.id),
+      weight: num(v.weightGrams ?? v.weight_grams, num(v.weightKg) * 1000),
+      price: num(v.price),
+      originalPrice:
+        v.originalPrice != null
+          ? num(v.originalPrice)
+          : v.compareAtPrice != null
+            ? num(v.compareAtPrice)
+            : undefined,
+      stock: num(v.availableStock ?? v.stock),
+      sku: str(v.sku) || undefined,
+    }))
+    .filter((v) => v.id && v.weight > 0)
+    .sort((a, b) => a.weight - b.weight);
+}
+
+export function mapBackendProduct(raw: Json): CatalogProduct {
+  const categoryRaw = str(raw.categorySlug, str((raw.category as Json)?.slug, "tarom"));
+  const category: ProductCategory = isProductCategory(categoryRaw)
+    ? categoryRaw
+    : "tarom";
+  const variants = mapVariants(raw.variants);
+  const weights =
+    variants.length > 0
+      ? variants.map((v) => v.weight)
+      : asArray(raw.weights).length > 0
+        ? (raw.weights as number[])
+        : [5000];
+  const baseVariant =
+    variants.find((v) => v.weight === 5000) ?? variants[0];
+  const price = baseVariant?.price ?? num(raw.price);
+  const originalPrice =
+    baseVariant?.originalPrice ??
+    (raw.originalPrice != null ? num(raw.originalPrice) : undefined);
+  const galleryRaw = [
+    ...asArray(raw.images).map((i) => resolveMediaUrl(i.url ?? i)),
+    ...asArray(raw.gallery).map((g) => resolveMediaUrl(g)),
+    resolveMediaUrl(raw.image),
+  ].filter((u): u is string => Boolean(u));
+  const image = galleryRaw[0] ?? fallbackImage(category);
+  const badgeRaw = str((raw.badge as Json)?.label, str(asArray(raw.badges)[0] as unknown));
+  const specs = asArray(raw.specs);
+  const origin =
+    str(specs.find((s) => str(s.key).includes("محل"))?.value) || "شمال ایران";
+  const slug = str(raw.slug, str(raw.id));
+
+  return {
+    id: slug,
+    title: str(raw.title, str(raw.name)),
+    subtitle: str(raw.subtitle, getCategoryLabel(category)),
+    description: str(raw.description),
+    category,
+    quality: str(raw.qualityGrade) === "GRADE_2" ? "grade-2" : "grade-1",
+    weights,
+    price,
+    originalPrice:
+      originalPrice && originalPrice > price ? originalPrice : undefined,
+    isDiscounted: Boolean(originalPrice && originalPrice > price),
+    salesRank: 1000 - Math.min(999, num(raw.salesCount)),
+    createdAt: str(raw.createdAt, new Date().toISOString()),
+    image,
+    gallery: galleryRaw.length > 0 ? galleryRaw : [image],
+    imageFit: "contain",
+    href: `/products/${slug}`,
+    badge: badgeRaw
+      ? { label: BADGE_LABELS[badgeRaw] ?? badgeRaw, variant: "green" }
+      : undefined,
+    rating: num(raw.rating ?? raw.ratingAvg),
+    reviewCount: num(raw.reviewCount),
+    origin,
+    highlights: specs.slice(0, 4).map((s) => `${str(s.key)}: ${str(s.value)}`),
+    variants: variants.length > 0 ? variants : undefined,
+  };
+}
+
+export async function fetchLiveProducts(): Promise<CatalogProduct[]> {
+  const res = await apiRequest<unknown>("/api/v1/products", {
+    query: { limit: 100 },
+  });
+  return asArray(res).map(mapBackendProduct);
+}
+
+export async function fetchLiveProduct(
+  slug: string,
+): Promise<CatalogProduct | null> {
+  try {
+    const res = await apiRequest<Json>(
+      `/api/v1/products/${encodeURIComponent(slug)}`,
+    );
+    return res ? mapBackendProduct(res) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function catalogToHomeItem(product: CatalogProduct): HomeProductItem {
+  const baseWeight = product.weights.includes(5000)
+    ? 5000
+    : (product.weights[0] ?? 5000);
+  return {
+    id: product.id,
+    title: product.title,
+    subtitle: product.subtitle,
+    price: product.price,
+    originalPrice: product.originalPrice,
+    image: product.image,
+    imageFit: product.imageFit,
+    href: product.href,
+    badge: product.badge ?? { label: "پیشنهاد ویژه", variant: "green" },
+    weightGrams: baseWeight,
+    category: product.category,
+    variantId: product.variants?.find((v) => v.weight === baseWeight)?.id,
+    sku: product.variants?.find((v) => v.weight === baseWeight)?.sku,
+    maxStock: product.variants?.find((v) => v.weight === baseWeight)?.stock,
+  };
+}
+
+export async function fetchLiveCategories(): Promise<CategoryItem[]> {
+  const res = await apiRequest<unknown>("/api/v1/categories", {
+    query: { limit: 100 },
+  });
+  return asArray(res)
+    .filter((c) => str(c.status, "ACTIVE") === "ACTIVE")
+    .map((c) => {
+      const slug = str(c.slug);
+      return {
+        id: slug,
+        title: `برنج ${str(c.name)}`,
+        image: resolveMediaUrl(c.imageUrl) ?? fallbackImage(slug),
+        href: `/products?category=${slug}`,
+      };
+    });
+}
+
+/* ------------------------------------------------------------------ */
+/* Admin products / orders (mapped onto existing store types)          */
+/* ------------------------------------------------------------------ */
+
+export function mapBackendAdminProduct(raw: Json): AdminProduct {
+  const catalog = mapBackendProduct(raw);
+  const variants = (catalog.variants ?? []).map((v, idx) => ({
+    id: v.id,
+    sku: v.sku ?? "",
+    weightLabel:
+      v.weight >= 1000 ? `${v.weight / 1000} کیلوگرم` : `${v.weight} گرم`,
+    weightValue: v.weight,
+    price: v.price,
+    originalPrice: v.originalPrice,
+    active: true,
+    stock: v.stock,
+    lowStockThreshold: 10,
+    sortOrder: idx,
+  }));
+  const lowest = variants.length
+    ? variants.reduce((a, b) => (b.price < a.price ? b : a))
+    : null;
+  return {
+    id: str(raw.id, catalog.id),
+    name: catalog.title,
+    slug: catalog.id,
+    categorySlug: catalog.category,
+    categoryLabel: getCategoryLabel(catalog.category),
+    description: catalog.description,
+    price: lowest?.price ?? catalog.price,
+    originalPrice: lowest?.originalPrice ?? catalog.originalPrice,
+    stock: variants.reduce((sum, v) => sum + v.stock, 0),
+    unit: "کیسه",
+    manageStock: true,
+    status: str(raw.status, "ACTIVE") === "ACTIVE" ? "active" : "draft",
+    image: catalog.image,
+    weight: lowest?.weightLabel ?? "۵ کیلوگرم",
+    qualityGrade: catalog.quality === "grade-2" ? "درجه دو" : "درجه یک",
+    salesCount: num(raw.salesCount),
+    updatedAt: str(raw.updatedAt, new Date().toISOString()),
+    variants,
+  };
+}
+
+/** Public catalog mapped to admin shape (works without admin session). */
+export async function fetchLiveAdminProducts(): Promise<AdminProduct[]> {
+  const res = await apiRequest<unknown>("/api/v1/products", {
+    query: { limit: 100 },
+  });
+  return asArray(res).map(mapBackendAdminProduct);
+}
+
+const ADMIN_STATUS_MAP: Record<string, AdminOrderStatus> = {
+  PENDING_REVIEW: "pending_review",
+  PENDING: "pending_review",
+  PAID: "paid",
+  PROCESSING: "processing",
+  PREPARING: "processing",
+  SHIPPED: "processing",
+  DELIVERED: "delivered",
+  CANCELLED: "completed",
+  CANCELED: "completed",
+  REFUNDED: "completed",
+};
+
+export function mapBackendAdminOrder(raw: Json): AdminOrder {
+  const customer = (raw.customer as Json) ?? {};
+  const address = (raw.addressSnapshot as Json) ?? {};
+  const createdAt = str(raw.createdAt, new Date().toISOString());
+  const status = ADMIN_STATUS_MAP[str(raw.status)] ?? "pending_review";
+  return {
+    code: str(raw.code, str(raw.number, str(raw.id))),
+    customerId: str(customer.id, "live-customer"),
+    customerName: str(raw.customerName, str(customer.fullName, "مشتری")),
+    customerMobile: str(raw.customerMobile, str(customer.mobile)),
+    paymentMethod: "زرین‌پال (آنلاین)",
+    shippingMethod: str(raw.shippingMethod, str(raw.shippingMethodName, "—")),
+    shippingAddress:
+      [address.province, address.city, address.fullAddress]
+        .map((v) => str(v))
+        .filter(Boolean)
+        .join("، ") || "—",
+    createdAt,
+    status,
+    items: asArray(raw.items).map((it) => ({
+      productId: str(it.productId),
+      variantId: str(it.variantId) || undefined,
+      title: str(it.title, str(it.name)),
+      weight: `${num(it.weightKg)} کیلوگرم`,
+      quantity: num(it.quantity, 1),
+      unitPrice: num(it.unitPrice),
+      image: fallbackImage("tarom"),
+    })),
+    subtotal: num(raw.subtotal),
+    discount: num(raw.discount ?? raw.discountTotal),
+    shippingCost: num(raw.shippingCost),
+    total: num(raw.total),
+    timelineDates: {
+      submittedAt: createdAt,
+      paidAt: str(raw.paymentStatus) === "PAID" ? createdAt : null,
+      preparingAt:
+        status === "processing" || status === "delivered" ? createdAt : null,
+      deliveredAt: status === "delivered" ? createdAt : null,
+    },
+  };
+}
+
+export async function fetchLiveAdminOrders(): Promise<AdminOrder[]> {
+  const res = await apiRequest<unknown>("/api/v1/admin/orders", {
+    query: { limit: 100 },
+  });
+  return asArray(res).map(mapBackendAdminOrder);
+}
+
+export interface AdminDashboardSummary {
+  todaySales: number;
+  todayOrders: number;
+  sales30d: number;
+  orders30d: number;
+  pendingOrders: number;
+  lowStockVariants: number;
+  newCustomers30d: number;
+  averageCart: number;
+}
+
+export async function fetchAdminDashboardSummary(): Promise<AdminDashboardSummary> {
+  return apiRequest<AdminDashboardSummary>("/api/v1/admin/dashboard/summary");
+}
+
+export async function fetchPosDashboard(): Promise<Record<string, unknown>> {
+  return apiRequest<Record<string, unknown>>("/api/v1/in-store/dashboard");
+}
+
+/* ------------------------------------------------------------------ */
+/* Account orders                                                      */
+/* ------------------------------------------------------------------ */
+
+const ACCOUNT_STATUS_MAP: Record<string, OrderStatus> = {
+  PENDING_REVIEW: "awaiting-payment",
+  PENDING: "awaiting-payment",
+  PAID: "processing",
+  PROCESSING: "processing",
+  PREPARING: "processing",
+  SHIPPED: "shipped",
+  DELIVERED: "delivered",
+  CANCELLED: "cancelled",
+  CANCELED: "cancelled",
+  REFUNDED: "cancelled",
+};
+
+export function mapBackendAccountOrder(raw: Json): DemoOrder {
+  const address = (raw.addressSnapshot as Json) ?? {};
+  const createdAt = str(raw.createdAt, new Date().toISOString());
+  const status =
+    str(raw.paymentStatus) === "PAID" && str(raw.status) === "PENDING_REVIEW"
+      ? "processing"
+      : (ACCOUNT_STATUS_MAP[str(raw.status)] ?? "awaiting-payment");
+  const nameParts = str(address.receiverName).split(" ");
+  return {
+    code: str(raw.code, str(raw.number, str(raw.id))),
+    mobile: str(address.receiverMobile),
+    createdAt,
+    status,
+    items: asArray(raw.items).map((it) => ({
+      title: str(it.title, str(it.name)),
+      weightLabel: `${num(it.weightKg)} کیلوگرم`,
+      quantity: num(it.quantity, 1),
+      unitPrice: num(it.unitPrice),
+      image: fallbackImage("tarom"),
+      href: "/products",
+    })),
+    subtotal: num(raw.subtotal),
+    shippingCost: num(raw.shippingCost),
+    total: num(raw.total),
+    shippingMethodId: "post",
+    gatewayId: "zarinpal",
+    recipient: {
+      firstName: nameParts[0] ?? "",
+      lastName: nameParts.slice(1).join(" "),
+      province: str(address.province),
+      city: str(address.city),
+      address: str(address.fullAddress),
+      postalCode: str(address.postalCode),
+    },
+    history: [{ status, at: createdAt }],
+  };
+}
+
+export async function fetchLiveAccountOrders(): Promise<DemoOrder[]> {
+  const res = await apiRequest<unknown>("/api/v1/account/orders", {
+    query: { limit: 100 },
+  });
+  return asArray(res).map(mapBackendAccountOrder);
+}
+
+/* ------------------------------------------------------------------ */
+/* Shipping / checkout / coupon                                        */
+/* ------------------------------------------------------------------ */
+
+export async function fetchLiveShippingMethods(): Promise<
+  ShippingMethodRecord[]
+> {
+  const res = await apiRequest<unknown>("/api/v1/shipping-methods");
+  return asArray(res).map((m, idx) => ({
+    id: str(m.id),
+    title: str(m.title, str(m.name)),
+    price: num(m.price ?? m.baseCost),
+    freeShippingThreshold:
+      m.freeShippingThreshold != null
+        ? num(m.freeShippingThreshold)
+        : undefined,
+    description: str(m.description, str(m.deliveryTimeText)),
+    eta: str(m.eta, str(m.deliveryTimeText)),
+    active: m.active !== false,
+    sortOrder: num(m.sortOrder, idx),
+  }));
+}
+
+export interface CheckoutPreview {
+  subtotal: number;
+  discount: number;
+  shippingCost: number;
+  total: number;
+}
+
+export async function previewLiveCheckout(input: {
+  items: { variantId: string; quantity: number }[];
+  shippingMethodId: string;
+  couponCode?: string;
+}): Promise<CheckoutPreview> {
+  const res = await apiRequest<Json>("/api/v1/checkout/preview", {
+    method: "POST",
+    body: input,
+  });
+  return {
+    subtotal: num(res.subtotal),
+    discount: num(res.discount ?? res.discountTotal),
+    shippingCost: num(res.shippingCost),
+    total: num(res.total),
+  };
+}
+
+export async function validateLiveCoupon(
+  code: string,
+  subtotal: number,
+): Promise<{ valid: boolean; discount: number; message?: string }> {
+  const res = await apiRequest<Json>("/api/v1/discounts/validate", {
+    method: "POST",
+    body: { code, subtotal },
+  });
+  return {
+    valid: res.valid !== false,
+    discount: num(res.discount ?? res.discountAmount ?? res.amount),
+    message: str(res.message) || undefined,
+  };
+}
+
+export interface LiveOrderResult {
+  orderCode: string;
+  total: number;
+  redirectUrl: string | null;
+  authority?: string;
+}
+
+export async function placeLiveOrder(input: {
+  items: { variantId: string; quantity: number }[];
+  shippingMethodId: string;
+  address: {
+    province: string;
+    city: string;
+    fullAddress: string;
+    postalCode: string;
+    receiverName: string;
+    receiverMobile: string;
+  };
+  note?: string;
+}): Promise<LiveOrderResult> {
+  const res = await apiRequest<Json>("/api/v1/checkout/orders", {
+    method: "POST",
+    body: input,
+    idempotencyKey: crypto.randomUUID(),
+  });
+  const payment = (res.payment as Json) ?? {};
+  return {
+    orderCode: str(res.orderCode, str((res.order as Json)?.code)),
+    total: num(res.total, num((res.order as Json)?.total)),
+    redirectUrl: str(payment.redirectUrl) || null,
+    authority: str(payment.authority) || undefined,
+  };
+}
+
+/** Syncs local cart lines + coupon into the server cart before checkout. */
+export async function syncLiveCart(
+  items: { variantId: string; quantity: number }[],
+  couponCode?: string | null,
+): Promise<void> {
+  for (const item of items) {
+    await apiRequest("/api/v1/cart/items", { method: "POST", body: item });
+  }
+  if (couponCode) {
+    await apiRequest("/api/v1/cart/coupon", {
+      method: "POST",
+      body: { code: couponCode },
+    });
+  }
+}

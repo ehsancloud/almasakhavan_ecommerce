@@ -1,6 +1,6 @@
 "use client";
 
-import { useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import type {
   AdminProduct,
   AdminProductInput,
@@ -8,6 +8,8 @@ import type {
   ProductVariant,
 } from "@/lib/admin/catalog-types";
 import { getAdminCategoryById, INITIAL_ADMIN_CATEGORIES } from "@/lib/admin/categories-store";
+import { IS_LIVE_API } from "@/config/env";
+import { fetchLiveAdminProducts } from "@/lib/live-api";
 
 /**
  * PRODUCTS & VARIANTS MOCK ADAPTER — single seam to replace with `/api/admin/products`.
@@ -559,7 +561,31 @@ function getSnapshot(): string {
   }
 }
 
+let lastLiveProductsSync = 0;
+let liveProductsSyncInFlight = false;
+
+/** Live mode: refresh the shared product store from the backend catalog. */
+function syncLiveProducts() {
+  if (!IS_LIVE_API || liveProductsSyncInFlight) return;
+  if (Date.now() - lastLiveProductsSync < 30_000) return;
+  liveProductsSyncInFlight = true;
+  fetchLiveAdminProducts()
+    .then((products) => {
+      if (products.length > 0) {
+        lastLiveProductsSync = Date.now();
+        writeAdminProducts(products);
+      }
+    })
+    .catch(() => {
+      // Backend unreachable: keep the last cached/mock snapshot.
+    })
+    .finally(() => {
+      liveProductsSyncInFlight = false;
+    });
+}
+
 export function useAdminProducts(): { products: AdminProduct[]; ready: boolean } {
+  useEffect(syncLiveProducts, []);
   const raw = useSyncExternalStore(subscribe, getSnapshot, () => SERVER_SNAPSHOT);
   try {
     const parsed = JSON.parse(raw) as AdminProduct[];

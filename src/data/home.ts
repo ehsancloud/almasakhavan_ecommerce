@@ -18,6 +18,10 @@ export interface HomeProductItem {
   /** Default cart weight in grams (falls back to 5000g for legacy rice items). */
   weightGrams?: number;
   category?: ProductCategory;
+  /** Live backend variant for cart/checkout (live mode). */
+  variantId?: string;
+  sku?: string;
+  maxStock?: number;
 }
 
 export const BEST_SELLER_PRODUCTS: HomeProductItem[] = [

@@ -9,6 +9,7 @@ export interface CheckoutSummaryCardProps {
   items: CartItem[];
   subtotal: number;
   shippingCost: number;
+  discount?: number;
   isPaying: boolean;
   className?: string;
 }
@@ -18,10 +19,11 @@ export function CheckoutSummaryCard({
   items,
   subtotal,
   shippingCost,
+  discount = 0,
   isPaying,
   className,
 }: CheckoutSummaryCardProps) {
-  const total = subtotal + shippingCost;
+  const total = subtotal - discount + shippingCost;
 
   return (
     <aside
@@ -65,6 +67,14 @@ export function CheckoutSummaryCard({
           <span className="text-text-muted">جمع کل محصولات</span>
           <span className="font-bold text-text-primary tabular-nums">{formatPrice(subtotal)} تومان</span>
         </div>
+        {discount > 0 && (
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-text-muted">تخفیف کد تخفیف</span>
+            <span className="font-bold text-brand-primary tabular-nums">
+              {formatPrice(discount)} تومان
+            </span>
+          </div>
+        )}
         <div className="flex items-center justify-between gap-2">
           <span className="text-text-muted">هزینه ارسال</span>
           <span className="font-bold text-brand-primary tabular-nums">

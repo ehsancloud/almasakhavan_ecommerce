@@ -3,7 +3,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   CheckIcon,
   CloseIcon,
@@ -44,6 +44,8 @@ import { useCart } from "@/context/cart-context";
 import { cn } from "@/lib/cn";
 import { formatPrice, toPersianDigits } from "@/lib/format";
 import { normalizeQuery } from "@/lib/search";
+import { IS_LIVE_API } from "@/config/env";
+import { fetchLiveProducts } from "@/lib/live-api";
 
 function isValidCategory(value: string | null): value is ProductCategory {
   return isProductCategory(value);
@@ -131,8 +133,25 @@ function ProductsCatalogContent({
   const filterAnchorRef = useRef<HTMLDivElement | null>(null);
   const gridAnchorRef = useRef<HTMLDivElement | null>(null);
 
+  const [liveCatalog, setLiveCatalog] = useState<CatalogProduct[] | null>(null);
+  useEffect(() => {
+    if (!IS_LIVE_API) return;
+    let cancelled = false;
+    fetchLiveProducts()
+      .then((products) => {
+        if (!cancelled && products.length > 0) setLiveCatalog(products);
+      })
+      .catch(() => {
+        // Keep static catalog when backend is unreachable.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   // Merge live admin-created products with static catalog & sync lowest active variant price (D12).
   const allCatalogProducts = useMemo(() => {
+    if (liveCatalog) return liveCatalog;
     const byId = new Map<string, CatalogProduct>();
     for (const p of CATALOG_PRODUCTS) {
       const live = adminProducts.find((a) => a.slug === p.id || a.id === p.id);
@@ -154,7 +173,7 @@ function ProductsCatalogContent({
       }
     }
     return Array.from(byId.values());
-  }, [adminProducts]);
+  }, [adminProducts, liveCatalog]);
 
   const isPriceFiltered = priceRange[0] > PRICE_MIN || priceRange[1] < PRICE_MAX;
 
@@ -275,7 +294,13 @@ function ProductsCatalogContent({
     if (!product) return;
     const live = adminProducts.find((a) => a.slug === product.id || a.id === product.id);
     const activeVars = live ? getActiveVariants(live) : [];
-    const chosenVar = activeVars.find((v) => v.stock > 0) ?? activeVars[0] ?? null;
+    const chosenVar =
+      activeVars.find(
+        (v) => v.weightValue === getBaseWeight(product) && v.stock > 0,
+      ) ??
+      activeVars.find((v) => v.stock > 0) ??
+      activeVars[0] ??
+      null;
     if (chosenVar && live?.manageStock && chosenVar.stock <= 0) return;
 
     setItemQuantity(
@@ -653,7 +678,13 @@ function ProductsCatalogContent({
                         href={product.href}
                         badge={product.badge}
                         inStock={anyInStock}
-                        quantity={quantitiesById[product.id] ?? 0}
+                        quantity={
+                          quantitiesById[
+                            product.variants?.find(
+                              (v) => v.weight === getBaseWeight(product),
+                            )?.id ?? product.id
+                          ] ?? 0
+                        }
                         onQuantityChange={(next) =>
                           handleQuantityChange(product.id, next)
                         }

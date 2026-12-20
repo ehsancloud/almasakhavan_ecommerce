@@ -8,6 +8,9 @@ import {
   MOCK_OTP_CODE,
   smsProvider,
 } from "@/lib/sms/provider";
+import { IS_LIVE_API } from "@/config/env";
+import { apiRequest } from "@/api/client";
+import { ApiError } from "@/api/errors";
 
 /**
  * AUTH ADAPTER (mock) — the single seam to replace when the OTP backend exists.
@@ -137,6 +140,58 @@ function emitAuthChange() {
 const wait = (ms: number) => new Promise((resolve) => window.setTimeout(resolve, ms));
 
 /* ------------------------------------------------------------------ */
+/* Live backend auth (NEXT_PUBLIC_API_MODE=live)                       */
+/* Session lives in HttpOnly cookies; only the public profile is       */
+/* cached locally so useAuth() can render synchronously.               */
+/* ------------------------------------------------------------------ */
+
+const LIVE_PROFILE_KEY = "almasakhavan_live_profile_v1";
+const LIVE_PLACEHOLDER_NAME = "مشتری الماس اخوان";
+
+interface LiveAuthResponse {
+  user: {
+    id: string;
+    mobile: string;
+    email: string | null;
+    fullName: string;
+    createdAt: string;
+  };
+}
+
+function cacheLiveProfile(user: AuthUser | null) {
+  if (user) writeJson(LIVE_PROFILE_KEY, user);
+  else removeKey(LIVE_PROFILE_KEY);
+  emitAuthChange();
+}
+
+function readLiveProfile(): AuthUser | null {
+  return readJson<AuthUser | null>(LIVE_PROFILE_KEY, null);
+}
+
+function toAuthUser(raw: LiveAuthResponse["user"]): AuthUser {
+  return {
+    id: raw.id,
+    mobile: raw.mobile,
+    fullName: raw.fullName,
+    email: raw.email ?? "",
+    createdAt: raw.createdAt,
+  };
+}
+
+function mapLiveAuthError(err: unknown): AuthError {
+  if (err instanceof ApiError) {
+    if (err.code === "OTP_INVALID") return new AuthError("invalid-code", err.message);
+    if (err.code === "OTP_EXPIRED") return new AuthError("expired", err.message);
+    if (err.code === "OTP_LOCKED") return new AuthError("too-many-attempts", err.message);
+    if (err.status === 429) return new AuthError("rate-limited", err.message);
+    if (err.status === 400 || err.status === 422)
+      return new AuthError("invalid-mobile", err.message);
+    return new AuthError("unknown", err.message);
+  }
+  return new AuthError("unknown", "خطا در ارتباط با سرور؛ دوباره تلاش کنید.");
+}
+
+/* ------------------------------------------------------------------ */
 /* Users                                                               */
 /* ------------------------------------------------------------------ */
 
@@ -205,6 +260,31 @@ export async function requestOtp(mobile: string): Promise<RequestOtpResult> {
   const canonical = toCanonicalMobile(mobile);
   if (!canonical) {
     throw new AuthError("invalid-mobile", "شماره موبایل معتبر نیست (مثال: ۰۹۱۲۱۲۳۴۵۶۷).");
+  }
+
+  if (IS_LIVE_API) {
+    try {
+      const res = await apiRequest<{ expiresIn: number }>(
+        "/api/v1/auth/customer/otp/request",
+        { method: "POST", body: { mobile: canonical } },
+      );
+      writeJson(PENDING_KEY, {
+        mobile: canonical,
+        code: "",
+        expiresAt: Date.now() + (res.expiresIn ?? OTP_TTL_SECONDS) * 1000,
+        attemptsLeft: OTP_MAX_ATTEMPTS,
+        sentAt: Date.now(),
+        sendCount: 1,
+        windowStartedAt: Date.now(),
+      } satisfies PendingOtp);
+      return {
+        devCode: "",
+        expiresAt: Date.now() + (res.expiresIn ?? OTP_TTL_SECONDS) * 1000,
+        isRegistered: false,
+      };
+    } catch (err) {
+      throw mapLiveAuthError(err);
+    }
   }
 
   await wait(700);
@@ -279,6 +359,33 @@ export async function verifyOtp(mobile: string, code: string): Promise<VerifyOtp
     throw new AuthError("invalid-mobile", "شماره موبایل معتبر نیست.");
   }
 
+  if (IS_LIVE_API) {
+    try {
+      // Placeholder name lets the backend create the account for new numbers
+      // in the same call; registerAccount() then sets the real name via PATCH /me.
+      const res = await apiRequest<LiveAuthResponse>(
+        "/api/v1/auth/customer/otp/verify",
+        {
+          method: "POST",
+          body: {
+            mobile: canonical,
+            code: toEnglishDigits(code).replace(/\D/g, ""),
+            fullName: LIVE_PLACEHOLDER_NAME,
+          },
+        },
+      );
+      clearPendingOtp();
+      const user = toAuthUser(res.user);
+      cacheLiveProfile(user);
+      if (user.fullName === LIVE_PLACEHOLDER_NAME) {
+        return { status: "needs-profile", mobile: canonical };
+      }
+      return { status: "login", user };
+    } catch (err) {
+      throw mapLiveAuthError(err);
+    }
+  }
+
   await wait(700);
 
   const pending = readPendingOtp();
@@ -335,6 +442,23 @@ export async function registerAccount(mobile: string, fullName: string): Promise
     throw new AuthError("invalid-name", nameError);
   }
 
+  if (IS_LIVE_API) {
+    try {
+      const res = await apiRequest<LiveAuthResponse["user"]>("/api/v1/me", {
+        method: "PATCH",
+        body: { fullName: fullName.trim().replace(/\s+/g, " ") },
+      });
+      const user = toAuthUser({
+        ...res,
+        createdAt: readLiveProfile()?.createdAt ?? new Date().toISOString(),
+      });
+      cacheLiveProfile(user);
+      return user;
+    } catch (err) {
+      throw mapLiveAuthError(err);
+    }
+  }
+
   await wait(700);
 
   const existing = findUserByMobile(canonical);
@@ -377,6 +501,15 @@ function startSession(userId: string) {
 
 export function logout() {
   removeKey(SESSION_KEY);
+  if (IS_LIVE_API) {
+    cacheLiveProfile(null);
+    void apiRequest("/api/v1/auth/customer/logout", {
+      method: "POST",
+      body: {},
+    }).catch(() => {
+      // Local session already cleared; server cookie expires on its own.
+    });
+  }
   emitAuthChange();
 }
 
@@ -389,6 +522,26 @@ export async function updateProfile(
   if (nameError) throw new AuthError("invalid-name", nameError);
   const emailError = validateEmail(patch.email);
   if (emailError) throw new AuthError("unknown", emailError);
+
+  if (IS_LIVE_API) {
+    try {
+      const res = await apiRequest<LiveAuthResponse["user"]>("/api/v1/me", {
+        method: "PATCH",
+        body: {
+          fullName: patch.fullName.trim().replace(/\s+/g, " "),
+          ...(patch.email.trim() ? { email: patch.email.trim() } : {}),
+        },
+      });
+      const user = toAuthUser({
+        ...res,
+        createdAt: readLiveProfile()?.createdAt ?? new Date().toISOString(),
+      });
+      cacheLiveProfile(user);
+      return user;
+    } catch (err) {
+      throw mapLiveAuthError(err);
+    }
+  }
 
   await wait(600);
 
@@ -415,7 +568,12 @@ export async function updateProfile(
 function subscribeAuth(listener: () => void) {
   if (typeof window === "undefined") return () => {};
   const handleStorage = (event: StorageEvent) => {
-    if (event.key === SESSION_KEY || event.key === USERS_KEY) listener();
+    if (
+      event.key === SESSION_KEY ||
+      event.key === USERS_KEY ||
+      event.key === LIVE_PROFILE_KEY
+    )
+      listener();
   };
   window.addEventListener(AUTH_EVENT, listener);
   window.addEventListener("storage", handleStorage);
@@ -427,6 +585,10 @@ function subscribeAuth(listener: () => void) {
 
 function getAuthSnapshot(): string {
   if (typeof window === "undefined") return "";
+  if (IS_LIVE_API) {
+    const profile = readLiveProfile();
+    return profile ? JSON.stringify(profile) : "";
+  }
   const userId = readSessionUserId();
   if (!userId) return "";
   const user = readUsers().find((entry) => entry.id === userId);

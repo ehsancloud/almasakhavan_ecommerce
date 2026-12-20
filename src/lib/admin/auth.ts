@@ -10,6 +10,9 @@ import {
   smsProvider,
 } from "@/lib/sms/provider";
 import type { AdminRole, AdminSession, AdminUser } from "@/lib/admin/types";
+import { IS_LIVE_API } from "@/config/env";
+import { apiRequest } from "@/api/client";
+import { ApiError } from "@/api/errors";
 
 /**
  * ADMIN AUTH ADAPTER (mock) — mandatory 2FA OTP on EVERY login (D01, A10).
@@ -226,6 +229,53 @@ function generateAdminOtp(): string {
 
 const wait = (ms: number) => new Promise((resolve) => window.setTimeout(resolve, ms));
 
+
+/* ------------------------------------------------------------------ */
+/* Live backend admin auth (password + mandatory OTP, cookie session)  */
+/* ------------------------------------------------------------------ */
+
+const LIVE_IDENTIFIER_BY_USERNAME: Record<string, string> = {
+  admin: "admin@almasakhavan.ir",
+  writer: "author@almasakhavan.ir",
+  support: "support@almasakhavan.ir",
+  pos: "pos@almasakhavan.ir",
+};
+
+function liveIdentifier(username: string): string {
+  return LIVE_IDENTIFIER_BY_USERNAME[username] ?? username;
+}
+
+function mapLiveRole(role: string | null | undefined): AdminRole {
+  if (role === "AUTHOR") return "writer";
+  if (role === "SUPPORT") return "support";
+  return "super_admin";
+}
+
+function mapLiveAdminError(err: unknown): AdminAuthError {
+  if (err instanceof ApiError) {
+    if (err.code === "OTP_INVALID")
+      return new AdminAuthError("otp-invalid", err.message);
+    if (err.code === "OTP_EXPIRED")
+      return new AdminAuthError("otp-expired", err.message);
+    if (err.code === "OTP_LOCKED" || err.status === 429)
+      return new AdminAuthError("otp-locked", err.message);
+    return new AdminAuthError("invalid-credentials", err.message);
+  }
+  return new AdminAuthError(
+    "invalid-credentials",
+    "خطا در ارتباط با سرور؛ دوباره تلاش کنید.",
+  );
+}
+
+interface LiveAdminMe {
+  id: string;
+  username: string;
+  displayName: string;
+  email: string | null;
+  mobile: string;
+  role: string;
+}
+
 /**
  * Step 1: verifies username + password and issues a pending OTP challenge via `smsProvider`.
  * Does NOT create an authenticated session.
@@ -243,6 +293,35 @@ export async function beginAdminLogin(input: {
       "empty-credentials",
       "نام کاربری و رمز عبور را وارد کنید.",
     );
+  }
+
+  if (IS_LIVE_API) {
+    const identifier = liveIdentifier(username);
+    try {
+      const res = await apiRequest<{ mobile: string; expiresIn: number }>(
+        "/api/v1/auth/admin/login",
+        { method: "POST", body: { identifier, password } },
+      );
+      const now = Date.now();
+      const challenge: PendingAdminOtp = {
+        accountId: identifier,
+        username,
+        displayName: username,
+        role: "super_admin",
+        email: identifier.includes("@") ? identifier : "",
+        mobile: res.mobile,
+        rememberMe: input.rememberMe,
+        code: "",
+        sentAt: now,
+        expiresAt: now + (res.expiresIn ?? ADMIN_OTP_TTL_SECONDS) * 1000,
+        attemptsLeft: ADMIN_OTP_MAX_ATTEMPTS,
+        lockedUntil: null,
+      };
+      writePendingChallenge(challenge);
+      return challenge;
+    } catch (err) {
+      throw mapLiveAdminError(err);
+    }
   }
 
   await wait(350);
@@ -299,6 +378,49 @@ export async function beginAdminLogin(input: {
  */
 export async function verifyAdminLoginOtp(rawCode: string): Promise<AdminUser> {
   const challenge = readPendingChallenge();
+  if (IS_LIVE_API) {
+    if (!challenge) {
+      throw new AdminAuthError(
+        "otp-missing",
+        "درخواست ورود فعالی یافت نشد؛ دوباره نام کاربری و رمز عبور را وارد کنید.",
+      );
+    }
+    try {
+      await apiRequest("/api/v1/auth/admin/otp/verify", {
+        method: "POST",
+        body: {
+          identifier: liveIdentifier(challenge.username),
+          code: toEnglishDigits(rawCode).replace(/\D/g, ""),
+        },
+      });
+      const me = await apiRequest<LiveAdminMe>("/api/v1/admin/me");
+      const startedAt = Date.now();
+      const session: AdminSession = {
+        userId: me.id,
+        role: mapLiveRole(me.role),
+        username: challenge.username,
+        displayName: me.displayName,
+        email: me.email ?? challenge.email,
+        mobile: me.mobile,
+        rememberMe: challenge.rememberMe,
+        startedAt,
+        lastActiveAt: startedAt,
+      };
+      writePendingChallenge(null);
+      persistSession(session);
+      return {
+        id: session.userId,
+        username: session.username,
+        displayName: session.displayName,
+        role: session.role,
+        email: session.email,
+        mobile: session.mobile,
+        lastLoginAt: new Date(startedAt).toISOString(),
+      };
+    } catch (err) {
+      throw mapLiveAdminError(err);
+    }
+  }
   if (!challenge) {
     throw new AdminAuthError(
       "otp-missing",
@@ -378,6 +500,24 @@ export async function verifyAdminLoginOtp(rawCode: string): Promise<AdminUser> {
 
 export async function resendAdminLoginOtp(): Promise<PendingAdminOtp> {
   const prev = readPendingChallenge();
+  if (IS_LIVE_API && prev) {
+    try {
+      await apiRequest("/api/v1/auth/admin/otp/resend", {
+        method: "POST",
+        body: { identifier: liveIdentifier(prev.username) },
+      });
+      const updated: PendingAdminOtp = {
+        ...prev,
+        sentAt: Date.now(),
+        expiresAt: Date.now() + ADMIN_OTP_TTL_SECONDS * 1000,
+        attemptsLeft: ADMIN_OTP_MAX_ATTEMPTS,
+      };
+      writePendingChallenge(updated);
+      return updated;
+    } catch (err) {
+      throw mapLiveAdminError(err);
+    }
+  }
   if (!prev) {
     throw new AdminAuthError(
       "otp-missing",
@@ -417,6 +557,14 @@ export function cancelAdminPendingOtp() {
 /** Ends the current admin session and clears any pending OTP challenge. */
 export function logoutAdmin() {
   clearSession();
+  if (IS_LIVE_API) {
+    void apiRequest("/api/v1/auth/admin/logout", {
+      method: "POST",
+      body: {},
+    }).catch(() => {
+      // Local session already cleared.
+    });
+  }
 }
 
 /** Dev-only helper to switch between demo roles in development while mock mode is active. */

@@ -1,6 +1,6 @@
 "use client";
 
-import { useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import type {
   AdminOrder,
   AdminOrderItem,
@@ -12,6 +12,8 @@ import { downloadCsvFile } from "@/lib/admin/csv";
 import { formatJalaliDate, formatToman, toPersianDigits } from "@/lib/admin/format";
 import { STORAGE_KEYS } from "@/lib/config/storage-keys";
 import { resolveStatus } from "@/lib/admin/status";
+import { IS_LIVE_API } from "@/config/env";
+import { fetchLiveAdminOrders } from "@/lib/live-api";
 
 /**
  * ORDERS MOCK ADAPTER — single seam to replace with `/api/admin/orders`.
@@ -574,7 +576,29 @@ function getSnapshot(): string {
   }
 }
 
+let lastLiveOrdersSync = 0;
+let liveOrdersSyncInFlight = false;
+
+/** Live mode: refresh admin orders from the backend (admin session required). */
+function syncLiveOrders() {
+  if (!IS_LIVE_API || liveOrdersSyncInFlight) return;
+  if (Date.now() - lastLiveOrdersSync < 30_000) return;
+  liveOrdersSyncInFlight = true;
+  fetchLiveAdminOrders()
+    .then((orders) => {
+      lastLiveOrdersSync = Date.now();
+      writeOrders(orders);
+    })
+    .catch(() => {
+      // Not signed in as admin or backend unreachable: keep current snapshot.
+    })
+    .finally(() => {
+      liveOrdersSyncInFlight = false;
+    });
+}
+
 export function useAdminOrders(): { orders: AdminOrder[]; ready: boolean } {
+  useEffect(syncLiveOrders, []);
   const raw = useSyncExternalStore(subscribe, getSnapshot, () => SERVER_SNAPSHOT);
   try {
     const parsed = JSON.parse(raw) as AdminOrder[];
