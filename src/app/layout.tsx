@@ -31,6 +31,20 @@ export const metadata: Metadata = {
     template: "%s | الماس اخوان",
   },
   description: "فروشگاه تخصصی برنج اصیل و باکیفیت ایرانی الماس اخوان",
+  openGraph: {
+    type: "website",
+    locale: "fa_IR",
+    siteName: "الماس اخوان",
+    title: "الماس اخوان | طعم اصیل برنج ایرانی",
+    description: "فروشگاه تخصصی برنج اصیل و باکیفیت ایرانی الماس اخوان",
+    images: [{ url: "/77.jpeg", alt: "الماس اخوان" }],
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "الماس اخوان | طعم اصیل برنج ایرانی",
+    description: "فروشگاه تخصصی برنج اصیل و باکیفیت ایرانی الماس اخوان",
+    images: ["/77.jpeg"],
+  },
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

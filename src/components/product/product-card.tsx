@@ -1,6 +1,7 @@
 "use client";
 
-import Image, { type StaticImageData } from "next/image";
+import type { StaticImageData } from "next/image";
+import { SafeImage as Image } from "@/components/ui/safe-image";
 import Link, { type LinkProps } from "next/link";
 import { isValidElement, useState, type ReactNode } from "react";
 import {

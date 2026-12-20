@@ -57,7 +57,7 @@ export function UnifiedCustomerProfile({
   panel,
   canEdit = true,
 }: UnifiedCustomerProfileProps) {
-  const { customers } = useUnifiedCustomers();
+  const { customers, ready } = useUnifiedCustomers();
   const { orders } = useAdminOrders();
   const { value: invoices } = useInStoreInvoices();
   const { value: checks } = useInStoreChecks();
@@ -76,6 +76,14 @@ export function UnifiedCustomerProfile({
     panel === "admin"
       ? `/admin/customers/${customerId}/edit`
       : `/in-store/customers/${customerId}/edit`;
+
+  if (!customer && !ready) {
+    return (
+      <div className="rounded-[24px] border border-border-subtle bg-surface-card p-6 shadow-card">
+        <AdminEmptyState title="در حال بارگذاری مشتری…" />
+      </div>
+    );
+  }
 
   if (!customer) {
     return (

@@ -1,29 +1,28 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { Suspense } from "react";
+import { connection } from "next/server";
 import { SITE_URL } from "@/app/layout";
 import { BlogPostContent } from "@/components/blog/blog-post-content";
 import { DynamicBlogPostLoader } from "@/components/blog/dynamic-blog-post-loader";
 import { IS_LIVE_API } from "@/config/env";
+import { fetchLiveBlogPostServer } from "@/lib/blog-live";
 import { Footer } from "@/components/layout/footer";
-import { BlogPostPageSkeleton } from "@/components/skeletons/page-skeletons";
-import {
-  BLOG_POSTS,
-  getBlogCategoryLabel,
-  getBlogPostBySlug,
-} from "@/data/blog";
+import { getBlogCategoryLabel, getBlogPostBySlug } from "@/data/blog";
 
-export async function generateStaticParams() {
-  return BLOG_POSTS.map((post) => ({
-    slug: post.slug,
-  }));
-}
+// No generateStaticParams: with cacheComponents/PPR a prerendered shell
+// would stream a 200 before notFound() for unknown live slugs.
 
 export async function generateMetadata({
   params,
 }: PageProps<"/blog/[slug]">): Promise<Metadata> {
   const { slug } = await params;
-  const post = getBlogPostBySlug(slug);
+  // Live mode: metadata comes from the API article (fixture slugs/titles
+  // must not leak into live <title>/OG for real posts).
+  const post = IS_LIVE_API
+    ? await fetchLiveBlogPostServer(slug).then((result) =>
+        result.status === "ok" ? result.post : null,
+      )
+    : getBlogPostBySlug(slug);
 
   if (!post) {
     return {
@@ -73,12 +72,21 @@ async function BlogPostLoader({
   params: Promise<{ slug: string }>;
 }) {
   const { slug } = await params;
-  const post = getBlogPostBySlug(slug);
 
-  if (!post) {
-    if (IS_LIVE_API) return <DynamicBlogPostLoader slug={slug} />;
-    notFound();
+  if (IS_LIVE_API) {
+    const result = await fetchLiveBlogPostServer(slug);
+    if (result.status === "not-found") notFound();
+    if (result.status === "error") {
+      // Backend unreachable from the server: let the browser retry.
+      return <DynamicBlogPostLoader slug={slug} />;
+    }
+    return (
+      <BlogPostContent post={result.post} relatedPosts={result.related} />
+    );
   }
+
+  const post = getBlogPostBySlug(slug);
+  if (!post) notFound();
 
   const categoryLabel = getBlogCategoryLabel(post.category);
   const canonicalUrl = `${SITE_URL}/blog/${post.slug}`;
@@ -146,16 +154,16 @@ async function BlogPostLoader({
   );
 }
 
-function BlogPostFallback() {
-  return <BlogPostPageSkeleton />;
-}
-
-export default function BlogPostPage({ params }: PageProps<"/blog/[slug]">) {
+export default async function BlogPostPage({
+  params,
+}: PageProps<"/blog/[slug]">) {
+  // Render per-request (cacheComponents) and await outside Suspense so
+  // an unknown live slug returns a real 404 instead of a PPR 200 shell.
+  await connection();
+  const content = await BlogPostLoader({ params });
   return (
     <div className="flex flex-1 flex-col">
-      <Suspense fallback={<BlogPostFallback />}>
-        <BlogPostLoader params={params} />
-      </Suspense>
+      {content}
       <Footer />
     </div>
   );

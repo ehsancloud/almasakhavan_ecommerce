@@ -107,7 +107,11 @@ export interface InStoreInvoice {
   discount: number;
   total: number;
   paymentMethod: InStoreSalePaymentMethod;
-  status: Extract<AdminStatusKey, "settled" | "pending">;
+  status: Extract<AdminStatusKey, "settled" | "pending" | "cancelled">;
+  /** Raw backend status (live only), e.g. "CANCELLED" / "PARTIALLY_PAID". */
+  backendStatus?: string;
+  /** Amount already settled against this invoice (live only). */
+  paidAmount?: number;
   note: string;
 }
 
@@ -130,7 +134,9 @@ export interface WholesalePurchase {
   deliveryStatus: PurchaseDeliveryStatus;
   shippingCost: number;
   settlementMethod: PurchaseSettlementMethod;
-  status: Extract<AdminStatusKey, "settled" | "pending">;
+  status: Extract<AdminStatusKey, "settled" | "pending" | "cancelled">;
+  backendStatus?: string;
+  paidAmount?: number;
   note: string;
   items: InStoreLineItem[];
   stockUpdated?: boolean;
@@ -172,7 +178,10 @@ export interface InStoreCheck {
 
 export type PaymentMethod = "pos" | "transfer" | "cash" | "check";
 export type PaymentDirection = "receive_from_customer" | "pay_to_supplier";
-export type PaymentStatus = Extract<AdminStatusKey, "recorded" | "pending">;
+export type PaymentStatus = Extract<
+  AdminStatusKey,
+  "recorded" | "pending" | "cancelled"
+>;
 
 export interface InStorePayment {
   /** e.g. `"R-308"` (displayed as `#R-308`) */

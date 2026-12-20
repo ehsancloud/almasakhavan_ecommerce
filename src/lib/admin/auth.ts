@@ -11,6 +11,11 @@ import {
 } from "@/lib/sms/provider";
 import type { AdminRole, AdminSession, AdminUser } from "@/lib/admin/types";
 import { IS_LIVE_API } from "@/config/env";
+import {
+  ADMIN_SESSION_COOKIE,
+  clearSessionPresenceCookie,
+  setSessionPresenceCookie,
+} from "@/lib/session-cookies";
 import { apiRequest } from "@/api/client";
 import { ApiError } from "@/api/errors";
 
@@ -193,6 +198,7 @@ function persistSession(session: AdminSession) {
   } catch {
     // Ignore storage errors.
   }
+  setSessionPresenceCookie(ADMIN_SESSION_COOKIE);
   emitAdminAuthChange();
 }
 
@@ -205,6 +211,7 @@ function clearSession() {
   } catch {
     // Ignore.
   }
+  clearSessionPresenceCookie(ADMIN_SESSION_COOKIE);
   emitAdminAuthChange();
 }
 
@@ -248,6 +255,7 @@ function liveIdentifier(username: string): string {
 function mapLiveRole(role: string | null | undefined): AdminRole {
   if (role === "AUTHOR") return "writer";
   if (role === "SUPPORT") return "support";
+  if (role === "POS_MANAGER") return "pos_manager";
   return "super_admin";
 }
 

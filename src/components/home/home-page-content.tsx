@@ -72,22 +72,21 @@ export function HomePageContent({
   const [liveCategories, setLiveCategories] = useState<CategoryItem[] | null>(
     null,
   );
+  const [liveLoadFailed, setLiveLoadFailed] = useState(false);
 
   useEffect(() => {
     if (!IS_LIVE_API) return;
     let cancelled = false;
     fetchLiveProducts()
       .then((products) => {
-        if (!cancelled && products.length > 0) {
-          setLiveProducts(products.map(catalogToHomeItem));
-        }
+        if (!cancelled) setLiveProducts(products.map(catalogToHomeItem));
       })
       .catch(() => {
-        // Keep static home content when the backend is unreachable.
+        if (!cancelled) setLiveLoadFailed(true);
       });
     fetchLiveCategories()
       .then((categories) => {
-        if (!cancelled && categories.length > 0) setLiveCategories(categories);
+        if (!cancelled) setLiveCategories(categories);
       })
       .catch(() => {});
     return () => {
@@ -95,13 +94,18 @@ export function HomePageContent({
     };
   }, []);
 
-  const bestSellers = liveProducts ?? BEST_SELLER_PRODUCTS;
+  // Live mode: empty (loading) instead of flashing sample products/prices;
+  // static content only returns on a hard fetch failure.
+  const liveLoading = IS_LIVE_API && liveProducts === null && !liveLoadFailed;
+  const bestSellers =
+    liveProducts ?? (IS_LIVE_API && !liveLoadFailed ? [] : BEST_SELLER_PRODUCTS);
   const bestSellerQuantities: Record<string, number> = {};
   for (const product of bestSellers) {
     bestSellerQuantities[product.id] =
       quantitiesById[product.variantId ?? product.id] ?? 0;
   }
-  const allHomeProducts = liveProducts ?? ALL_HOME_PRODUCTS;
+  const allHomeProducts =
+    liveProducts ?? (IS_LIVE_API && !liveLoadFailed ? [] : ALL_HOME_PRODUCTS);
 
   const categoryProducts = useMemo(() => {
     if (liveProducts) {
@@ -175,16 +179,23 @@ export function HomePageContent({
 
       {categoriesSlot ?? (
         <CategoriesSection
-          categories={liveCategories ?? undefined}
+          categories={
+            liveCategories ??
+            (IS_LIVE_API && !liveLoadFailed ? [] : undefined)
+          }
           activeCategoryId={activeCategory}
           onSelectCategory={handleSelectCategory}
         />
       )}
 
       <CategoryProductsSection
-        products={liveProducts ? categoryProducts : undefined}
+        products={
+          liveProducts || (IS_LIVE_API && !liveLoadFailed)
+            ? categoryProducts
+            : undefined
+        }
         activeCategory={activeCategory}
-        isLoading={isSwitchingCategory}
+        isLoading={isSwitchingCategory || liveLoading}
         quantities={categorySectionQuantities}
         onQuantityChange={handleQuantityChange}
       />

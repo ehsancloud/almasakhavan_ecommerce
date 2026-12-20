@@ -21,6 +21,7 @@ import { Button } from "@/components/ui/button";
 import { SectionHeading } from "@/components/ui/section-heading";
 import { useCart } from "@/context/cart-context";
 import { CONTACT_FAQS, SITE_CONTACT } from "@/data/site";
+import { useSiteContact } from "@/lib/site-contact";
 import { cn } from "@/lib/cn";
 import { IS_LIVE_API } from "@/config/env";
 import { fireLive, liveSubmitContact } from "@/lib/live-mutations";
@@ -43,6 +44,7 @@ export function ContactPageContent() {
 }
 
 function ContactPageInner({ initialSubject }: { initialSubject: string }) {
+  const siteContact = useSiteContact();
   const { totalCount } = useCart();
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
@@ -101,7 +103,7 @@ function ContactPageInner({ initialSubject }: { initialSubject: string }) {
         >
           {/* Phone */}
           <a
-            href={SITE_CONTACT.phoneHref}
+            href={siteContact.phoneHref}
             className="flex items-center gap-3.5 rounded-[22px] border border-border-subtle bg-white p-4 sm:p-5 shadow-card transition-shadow hover:shadow-card-hover"
           >
             <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-brand-primary text-white">
@@ -115,17 +117,17 @@ function ContactPageInner({ initialSubject }: { initialSubject: string }) {
                 dir="ltr"
                 className="mt-0.5 text-sm font-bold text-text-primary text-end tabular-nums"
               >
-                {SITE_CONTACT.phoneDisplay}
+                {siteContact.phoneDisplay}
               </p>
               <p className="mt-0.5 text-[11px] text-text-muted">
-                {SITE_CONTACT.phoneHours}
+                {siteContact.phoneHours}
               </p>
             </div>
           </a>
 
           {/* Email */}
           <a
-            href={`mailto:${SITE_CONTACT.email}`}
+            href={`mailto:${siteContact.email}`}
             className="flex items-center gap-3.5 rounded-[22px] border border-border-subtle bg-white p-4 sm:p-5 shadow-card transition-shadow hover:shadow-card-hover"
           >
             <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-brand-primary text-white">
@@ -136,7 +138,7 @@ function ContactPageInner({ initialSubject }: { initialSubject: string }) {
                 پست الکترونیک
               </h2>
               <p className="mt-0.5 truncate text-sm font-bold text-text-primary">
-                {SITE_CONTACT.email}
+                {siteContact.email}
               </p>
               <p className="mt-0.5 text-[11px] text-text-muted">
                 {SITE_CONTACT.emailNote}
@@ -154,7 +156,7 @@ function ContactPageInner({ initialSubject }: { initialSubject: string }) {
                 آدرس دفتر مرکزی
               </h2>
               <p className="mt-0.5 text-xs sm:text-sm font-bold text-text-primary leading-snug">
-                {SITE_CONTACT.address}
+                {siteContact.address}
               </p>
               <p className="mt-0.5 text-[11px] text-text-muted">
                 {SITE_CONTACT.addressNote}
@@ -336,12 +338,12 @@ function ContactPageInner({ initialSubject }: { initialSubject: string }) {
                 با ما تماس بگیرید، ما آماده پاسخگویی به شما هستیم.
               </p>
               <a
-                href={SITE_CONTACT.phoneHref}
+                href={siteContact.phoneHref}
                 dir="ltr"
                 className="mt-3.5 inline-flex h-10 items-center justify-center gap-2 rounded-full bg-brand-primary px-6 text-sm font-bold text-white transition-colors hover:bg-brand-dark tabular-nums"
               >
                 <PhoneIcon className="h-4 w-4" />
-                <span>{SITE_CONTACT.phoneDisplay}</span>
+                <span>{siteContact.phoneDisplay}</span>
               </a>
             </div>
           </div>

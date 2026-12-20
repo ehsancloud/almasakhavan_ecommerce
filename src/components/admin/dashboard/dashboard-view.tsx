@@ -333,11 +333,45 @@ export function AdminDashboardView() {
       tehranDay.format(new Date(order.createdAt)) ===
       tehranDay.format(new Date()),
   ).length;
-  const ordersSalesTotal = orders.reduce((sum, order) => sum + order.total, 0);
+  const ordersSalesTotal = orders
+    .filter(
+      (order) =>
+        order.backendStatus !== "CANCELED" &&
+        order.backendStatus !== "CANCELLED" &&
+        order.backendStatus !== "REFUNDED",
+    )
+    .reduce((sum, order) => sum + order.total, 0);
+  // Live best-sellers derive from real order line items; the seeded
+  // salesCount aggregate is mock-only.
+  const liveUnitsByProduct = new Map<string, number>();
+  if (IS_LIVE_API) {
+    for (const order of orders) {
+      if (
+        order.backendStatus === "CANCELED" ||
+        order.backendStatus === "CANCELLED" ||
+        order.backendStatus === "REFUNDED"
+      ) {
+        continue;
+      }
+      for (const item of order.items) {
+        const key = item.productId || item.title;
+        liveUnitsByProduct.set(
+          key,
+          (liveUnitsByProduct.get(key) ?? 0) + item.quantity,
+        );
+      }
+    }
+  }
+  const unitsSoldOf = (product: (typeof products)[number]) =>
+    IS_LIVE_API
+      ? (liveUnitsByProduct.get(product.id) ??
+        liveUnitsByProduct.get(product.name) ??
+        0)
+      : product.salesCount;
   const topProducts = [...products]
-    .sort((a, b) => b.salesCount - a.salesCount)
+    .sort((a, b) => unitsSoldOf(b) - unitsSoldOf(a))
     .slice(0, 4);
-  const maxSales = Math.max(...topProducts.map((p) => p.salesCount), 1);
+  const maxSales = Math.max(...topProducts.map((p) => unitsSoldOf(p)), 1);
 
   if (mode === "content") {
     return (
@@ -732,7 +766,7 @@ export function AdminDashboardView() {
       >
         <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
           {topProducts.map((product) => {
-            const percent = Math.round((product.salesCount / maxSales) * 100);
+            const percent = Math.round((unitsSoldOf(product) / maxSales) * 100);
             const isSvg = product.image.toLowerCase().endsWith(".svg");
             return (
               <Link
@@ -756,7 +790,7 @@ export function AdminDashboardView() {
                       {product.name}
                     </p>
                     <span className="shrink-0 text-[11px] font-bold tabular-nums text-brand-primary">
-                      {formatAdminNumber(product.salesCount)} فروش
+                      {formatAdminNumber(unitsSoldOf(product))} فروش
                     </span>
                   </div>
                   <p className="mt-0.5 text-[11px] text-text-muted">

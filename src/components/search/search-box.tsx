@@ -22,6 +22,9 @@ import { PRODUCT_CATEGORY_OPTIONS, getCategoryLabel } from "@/data/products";
 import { buildSearchHref, searchProducts } from "@/lib/search";
 import { cn } from "@/lib/cn";
 import { formatPrice } from "@/lib/format";
+import { IS_LIVE_API } from "@/config/env";
+import { fetchLiveProducts } from "@/lib/live-api";
+import type { CatalogProduct } from "@/data/products";
 
 export type SearchBoxVariant = "header" | "inline" | "hero";
 
@@ -41,6 +44,7 @@ export interface SearchBoxProps {
 }
 
 const QUICK_SEARCHES = ["برنج طارم", "زعفران نگین", "چای سیاه", "برنج هاشمی"];
+const LIVE_QUICK_SEARCHES = ["برنج طارم", "برنج هاشمی", "برنج صدری", "برنج فجر"];
 
 function isSvgSource(src: string) {
   return src.toLowerCase().endsWith(".svg");
@@ -53,7 +57,7 @@ function isSvgSource(src: string) {
 export function SearchBox({
   variant = "header",
   autoFocus = false,
-  placeholder = "جستجوی برنج، زعفران، چای…",
+  placeholder = IS_LIVE_API ? "جستجوی برنج…" : "جستجوی برنج، زعفران، چای…",
   className,
   onSubmit,
   onNavigate,
@@ -76,12 +80,43 @@ export function SearchBox({
   const trimmedQuery = query.trim();
   // Ignore a stale debounced value as soon as the input is cleared.
   const activeQuery = trimmedQuery ? debouncedQuery : "";
+
+  // Live mode searches the real catalog only — sample products/prices must
+  // never flash while the API list is still loading.
+  const [liveProducts, setLiveProducts] = useState<CatalogProduct[] | null>(
+    null,
+  );
+  const [liveLoadFailed, setLiveLoadFailed] = useState(false);
+  useEffect(() => {
+    if (!IS_LIVE_API || !trimmedQuery || liveProducts !== null) return;
+    let cancelled = false;
+    fetchLiveProducts()
+      .then((products) => {
+        if (!cancelled) setLiveProducts(products);
+      })
+      .catch(() => {
+        if (!cancelled) setLiveLoadFailed(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [trimmedQuery, liveProducts]);
+
   const results = useMemo(
-    () => (activeQuery ? searchProducts(activeQuery, maxResults) : []),
-    [activeQuery, maxResults],
+    () =>
+      activeQuery
+        ? searchProducts(
+            activeQuery,
+            maxResults,
+            IS_LIVE_API ? (liveProducts ?? []) : undefined,
+          )
+        : [],
+    [activeQuery, maxResults, liveProducts],
   );
 
-  const isLoading = trimmedQuery !== activeQuery;
+  const isLoading =
+    trimmedQuery !== activeQuery ||
+    (IS_LIVE_API && Boolean(trimmedQuery) && liveProducts === null && !liveLoadFailed);
   const hasResults = results.length > 0;
   const optionCount = hasResults ? results.length + 1 : 0;
   const showDropdown = isOpen && trimmedQuery.length > 0;
@@ -408,7 +443,11 @@ export function SearchBox({
               </div>
 
               <div className="flex flex-wrap gap-1.5 border-t border-border-subtle px-3 py-2.5">
-                {PRODUCT_CATEGORY_OPTIONS.map((option) => (
+                {PRODUCT_CATEGORY_OPTIONS.filter(
+                  (option) =>
+                    !IS_LIVE_API ||
+                    !["saffron", "tea"].includes(option.value),
+                ).map((option) => (
                   <Link
                     key={option.value}
                     href={`/products?category=${option.value}`}
@@ -442,7 +481,7 @@ export function SearchBox({
           {/* SEARCH_QUICK_CHIPS */}
           {!isLoading && hasResults && (
             <div className="hidden flex-wrap gap-1.5 border-t border-border-subtle px-3 py-2 sm:flex">
-              {QUICK_SEARCHES.filter(
+              {(IS_LIVE_API ? LIVE_QUICK_SEARCHES : QUICK_SEARCHES).filter(
                 (item) => item !== (trimmedQuery || activeQuery),
               )
                 .slice(0, 3)

@@ -6,13 +6,16 @@ import { AuthCardHeader } from "@/components/auth/auth-shell";
 import { AuthField } from "@/components/auth/auth-field";
 import { HeadsetIcon, PhoneIcon, ReceiptIcon, SearchIcon } from "@/components/icons";
 import { Button } from "@/components/ui/button";
-import { SITE_CONTACT } from "@/data/site";
+import { useSiteContact } from "@/lib/site-contact";
 import { toPersianDigits } from "@/lib/format";
 import { isValidMobile, normalizeMobile } from "@/lib/mobile";
 import { normalizeOrderCode, type DemoOrder } from "@/lib/orders";
 import { trackOrder } from "@/lib/account-orders";
 import { IS_LIVE_API } from "@/config/env";
 import { TrackResult } from "@/components/track/track-result";
+import { Header } from "@/components/layout/header";
+import { Footer } from "@/components/layout/footer";
+import { useCart } from "@/context/cart-context";
 
 interface FieldErrors {
   orderNumber?: string;
@@ -25,6 +28,8 @@ interface FieldErrors {
  * generic "not found" message is shown so neither field can be probed.
  */
 export function TrackPageContent() {
+  const siteContact = useSiteContact();
+  const { totalCount } = useCart();
   const [orderNumber, setOrderNumber] = useState("");
   const [mobile, setMobile] = useState("");
   const [errors, setErrors] = useState<FieldErrors>({});
@@ -43,7 +48,7 @@ export function TrackPageContent() {
         : !/^AK-[A-Z0-9]{4,14}$/.test(normalizeOrderCode(orderNumber))
     )
       next.orderNumber = IS_LIVE_API
-        ? "شماره سفارش معتبر نیست (مثال: 10001)."
+        ? "شماره سفارش معتبر نیست (مثال: #10004)."
         : "شماره سفارش معتبر نیست (مثال: AK-10482).";
 
     if (!mobile.trim()) next.mobile = "شماره موبایل را وارد کنید.";
@@ -104,7 +109,8 @@ export function TrackPageContent() {
 
   return (
     <div className="flex min-h-dvh flex-col bg-[#fbfcf7]">
-      <main className="mx-auto flex w-full max-w-[1180px] flex-1 items-stretch px-4 py-6 sm:px-6 sm:py-10 lg:px-8">
+      <Header activePath="/track" cartCount={totalCount} sticky />
+      <main className="mx-auto flex w-full max-w-[1180px] flex-1 items-stretch px-4 pt-[88px] pb-6 sm:px-6 sm:pt-[108px] sm:pb-10 lg:px-8">
         <div className="grid w-full items-stretch gap-5 lg:grid-cols-[minmax(0,0.95fr)_minmax(0,1fr)] lg:gap-6">
           <AuthBrandPanel className="order-1 lg:order-2" />
 
@@ -125,7 +131,7 @@ export function TrackPageContent() {
                       id="track-order-number"
                       label="شماره سفارش"
                       dir="ltr"
-                      placeholder="AK-10482"
+                      placeholder={IS_LIVE_API ? "#10004" : "AK-10482"}
                       icon={<ReceiptIcon className="h-4 w-4" />}
                       value={orderNumber}
                       onChange={(event) => {
@@ -205,11 +211,11 @@ export function TrackPageContent() {
                     <HeadsetIcon className="h-4 w-4 shrink-0 text-brand-primary" />
                     نیاز به راهنمایی دارید؟
                     <a
-                      href={SITE_CONTACT.phoneHref}
+                      href={siteContact.phoneHref}
                       className="font-bold tabular-nums hover:text-brand-primary"
                       dir="ltr"
                     >
-                      {SITE_CONTACT.phoneDisplay}
+                      {siteContact.phoneDisplay}
                     </a>
                   </div>
                 </>
@@ -218,6 +224,7 @@ export function TrackPageContent() {
           </section>
         </div>
       </main>
+      <Footer />
     </div>
   );
 }

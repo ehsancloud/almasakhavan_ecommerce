@@ -134,15 +134,16 @@ function ProductsCatalogContent({
   const gridAnchorRef = useRef<HTMLDivElement | null>(null);
 
   const [liveCatalog, setLiveCatalog] = useState<CatalogProduct[] | null>(null);
+  const [liveLoadFailed, setLiveLoadFailed] = useState(false);
   useEffect(() => {
     if (!IS_LIVE_API) return;
     let cancelled = false;
     fetchLiveProducts()
       .then((products) => {
-        if (!cancelled && products.length > 0) setLiveCatalog(products);
+        if (!cancelled) setLiveCatalog(products);
       })
       .catch(() => {
-        // Keep static catalog when backend is unreachable.
+        if (!cancelled) setLiveLoadFailed(true);
       });
     return () => {
       cancelled = true;
@@ -150,7 +151,11 @@ function ProductsCatalogContent({
   }, []);
 
   // Merge live admin-created products with static catalog & sync lowest active variant price (D12).
+  const liveLoading = IS_LIVE_API && liveCatalog === null && !liveLoadFailed;
   const allCatalogProducts = useMemo(() => {
+    // Live mode never flashes the sample catalog while loading (or when
+    // the real catalog is empty); only a hard fetch failure falls back.
+    if (IS_LIVE_API && !liveLoadFailed) return liveCatalog ?? [];
     if (liveCatalog) return liveCatalog;
     const byId = new Map<string, CatalogProduct>();
     for (const p of CATALOG_PRODUCTS) {
@@ -173,7 +178,7 @@ function ProductsCatalogContent({
       }
     }
     return Array.from(byId.values());
-  }, [adminProducts, liveCatalog]);
+  }, [adminProducts, liveCatalog, liveLoadFailed]);
 
   const isPriceFiltered = priceRange[0] > PRICE_MIN || priceRange[1] < PRICE_MAX;
 
@@ -551,8 +556,9 @@ function ProductsCatalogContent({
                     </div>
 
                     <span className="text-xs text-text-muted">
-                      نمایش {toPersianDigits(filteredProducts.length)} محصول از{" "}
-                      {toPersianDigits(CATALOG_PRODUCTS.length)}
+                      {liveLoading
+                        ? "در حال بارگذاری محصولات…"
+                        : `نمایش ${toPersianDigits(filteredProducts.length)} محصول از ${toPersianDigits(allCatalogProducts.length)}`}
                     </span>
                   </div>
                 </div>
@@ -649,7 +655,19 @@ function ProductsCatalogContent({
 
             {/* Products Grid */}
             <div ref={gridAnchorRef} className="scroll-mt-24">
-              {filteredProducts.length > 0 ? (
+              {liveLoading ? (
+                <div
+                  aria-busy="true"
+                  className="grid grid-cols-2 gap-2.5 sm:gap-4 lg:grid-cols-3 xl:grid-cols-4"
+                >
+                  {[0, 1, 2, 3, 4, 5, 6, 7].map((item) => (
+                    <div
+                      key={item}
+                      className="aspect-[3/4] animate-pulse rounded-[22px] bg-surface-light"
+                    />
+                  ))}
+                </div>
+              ) : filteredProducts.length > 0 ? (
                 <div className="grid grid-cols-2 gap-2.5 sm:gap-4 lg:grid-cols-3 xl:grid-cols-4">
                   {filteredProducts.map((product) => {
                     const live = adminProducts.find(
@@ -694,7 +712,9 @@ function ProductsCatalogContent({
               ) : (
                 <div className="flex flex-col items-center justify-center gap-3 rounded-[26px] border border-border-subtle bg-white px-6 py-14 text-center shadow-card">
                   <p className="text-base font-bold text-brand-dark">
-                    محصولی با فیلترهای انتخاب‌شده پیدا نشد.
+                    {selectedCategories.length === 1 && activeFilterCount === 1
+                      ? `در دسته‌ی «${getCategoryDisplayName(selectedCategories[0])}» هنوز محصولی ثبت نشده است.`
+                      : "محصولی با فیلترهای انتخاب‌شده پیدا نشد."}
                   </p>
                   <p className="text-xs sm:text-sm text-text-muted">
                     فیلترها را تغییر دهید یا تمام فیلترها را پاک کنید تا همه محصولات نمایش داده شوند.

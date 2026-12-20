@@ -29,6 +29,10 @@ import {
 import { isValidMobile, normalizeMobile } from "@/lib/mobile";
 import { toPersianDigits } from "@/lib/format";
 import { cn } from "@/lib/cn";
+import {
+  CUSTOMER_SESSION_COOKIE,
+  setSessionPresenceCookie,
+} from "@/lib/session-cookies";
 
 export type AuthMode = "login" | "register";
 type Step = "mobile" | "otp" | "profile";
@@ -69,7 +73,12 @@ export function AuthFlow({ mode }: AuthFlowProps) {
 
   // Already signed in → straight to the account area.
   useEffect(() => {
-    if (ready && user) router.replace(nextPath);
+    if (ready && user) {
+      // Session predates the middleware presence cookie: set it first or
+      // middleware would bounce straight back to /login.
+      setSessionPresenceCookie(CUSTOMER_SESSION_COOKIE);
+      router.replace(nextPath);
+    }
   }, [ready, user, router, nextPath]);
 
   // Resend cooldown ticks alongside the code expiry.

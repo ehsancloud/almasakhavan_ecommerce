@@ -11,7 +11,8 @@
  */
 import { apiRequest } from "@/api/client";
 import { IS_LIVE_API } from "@/config/env";
-import type { BlogCategorySlug, BlogPost } from "@/data/blog";
+import type { BlogPost } from "@/data/blog";
+import { mapBackendPublicBlogPost } from "@/lib/blog-live";
 import type {
   AdminCategory,
   AdminCategoryInput,
@@ -310,7 +311,36 @@ export async function fetchLiveAdminCategories(): Promise<AdminCategory[]> {
   const res = await apiRequest<unknown>("/api/v1/admin/categories", {
     query: { limit: 100 },
   });
-  return asArray(res).map(mapBackendCategory);
+  const rows = asArray(res);
+  const categories = rows.map(mapBackendCategory);
+  // The admin endpoint may omit productCount; derive it from the live
+  // product list (by category slug) instead of showing 0/sample counts.
+  const missingCount = rows.some(
+    (row) =>
+      row.productCount === undefined &&
+      (row._count as Json | undefined)?.products === undefined,
+  );
+  if (missingCount) {
+    try {
+      const productsRes = await apiRequest<unknown>("/api/v1/products", {
+        query: { limit: 100 },
+      });
+      const counts = new Map<string, number>();
+      for (const product of asArray(productsRes)) {
+        const slug = str(
+          product.categorySlug,
+          str((product.category as Json)?.slug),
+        );
+        if (slug) counts.set(slug, (counts.get(slug) ?? 0) + 1);
+      }
+      for (const category of categories) {
+        category.productCount = counts.get(category.slug) ?? 0;
+      }
+    } catch {
+      // Keep backend-provided counts (0) when products cannot load.
+    }
+  }
+  return categories;
 }
 
 function categoryPayload(input: AdminCategoryInput): Json {
@@ -363,7 +393,7 @@ export async function liveUpdateOrderStatus(
   status: AdminOrderStatus,
 ): Promise<void> {
   await apiRequest(
-    `/api/v1/admin/orders/${encodeURIComponent(code)}/status`,
+    `/api/v1/admin/orders/${encodeURIComponent(code.replace(/^#+/, ""))}/status`,
     { method: "PATCH", body: { status: ORDER_STATUS_TO_BACKEND[status] } },
   );
 }
@@ -378,14 +408,17 @@ export async function liveEditOrder(
     shippingAddress: string;
   },
 ): Promise<void> {
-  await apiRequest(`/api/v1/admin/orders/${encodeURIComponent(code)}`, {
-    method: "PATCH",
-    body: {
-      note: patch.internalNote || undefined,
-      shippingCost: Math.round(patch.shippingCost),
-      discountTotal: Math.round(patch.discount),
+  await apiRequest(
+    `/api/v1/admin/orders/${encodeURIComponent(code.replace(/^#+/, ""))}`,
+    {
+      method: "PATCH",
+      body: {
+        note: patch.internalNote || undefined,
+        shippingCost: Math.round(patch.shippingCost),
+        discountTotal: Math.round(patch.discount),
+      },
     },
-  });
+  );
   await liveUpdateOrderStatus(code, patch.status);
 }
 
@@ -600,57 +633,7 @@ export async function liveDeleteBlogPost(id: string): Promise<void> {
   });
 }
 
-const PUBLIC_CATEGORY_MAP: Record<string, BlogCategorySlug> = {
-  buying_guide: "buying-guide",
-  "buying-guide": "buying-guide",
-  tutorial: "storage",
-  storage: "storage",
-  knowledge: "health",
-  health: "health",
-  cooking: "cooking",
-  news: "news",
-};
-
-export function mapBackendPublicBlogPost(raw: Json): BlogPost {
-  const category = (raw.category as Json) ?? {};
-  const slug = str(raw.slug, str(raw.id));
-  const html = str(raw.bodyHtml, str(raw.content));
-  const paragraphs = html
-    .replace(/<\/(p|div|li|h[1-6])>/gi, "\n\n")
-    .replace(/<[^>]+>/g, "")
-    .split(/\n{2,}/)
-    .map((p) => p.trim())
-    .filter(Boolean);
-  const published = str(raw.publishedAt, str(raw.createdAt));
-  return {
-    slug,
-    title: str(raw.title),
-    seoTitle: str(raw.title),
-    metaDescription: str(raw.excerpt),
-    excerpt: str(raw.excerpt, paragraphs[0]?.slice(0, 200) ?? ""),
-    category:
-      PUBLIC_CATEGORY_MAP[str(raw.categorySlug, str(category.slug))] ??
-      "buying-guide",
-    image: resolveMediaUrl(raw.featuredImage ?? raw.image) ?? "/وبلاگ.jpeg",
-    imageAlt: str(raw.title),
-    publishedAtPersian: isoToJalali(published),
-    publishedAtISO: published.slice(0, 10),
-    updatedAtISO: str(raw.updatedAt, published).slice(0, 10),
-    readingMinutes: Math.max(1, num(raw.readingMinutes, 3)),
-    views: num(raw.viewCount ?? raw.views),
-    author: str(raw.authorName, str(raw.author, "تحریریه الماس اخوان")),
-    keywords: [],
-    relatedProductIds: [],
-    sections: [
-      {
-        id: "body",
-        heading: str(raw.title),
-        paragraphs: paragraphs.length ? paragraphs : [str(raw.excerpt)],
-      },
-    ],
-    faqs: [],
-  };
-}
+export { mapBackendPublicBlogPost };
 
 export async function fetchLiveBlogPosts(): Promise<BlogPost[]> {
   const res = await apiRequest<unknown>("/api/v1/blog", {
@@ -1226,12 +1209,13 @@ const ADMIN_ROLE_TO_BACKEND: Record<string, string> = {
   super_admin: "SUPER_ADMIN",
   writer: "AUTHOR",
   support: "SUPPORT",
+  pos_manager: "POS_MANAGER",
 };
 const ADMIN_ROLE_FROM_BACKEND: Record<string, PanelAdminRecord["role"]> = {
   SUPER_ADMIN: "super_admin",
   AUTHOR: "writer",
   SUPPORT: "support",
-  POS_MANAGER: "support",
+  POS_MANAGER: "pos_manager",
 };
 
 export async function fetchLiveAdmins(): Promise<PanelAdminRecord[] | null> {
@@ -1516,7 +1500,14 @@ export function mapBackendSalesInvoice(raw: Json): InStoreInvoice {
           : str(raw.paymentMethod) === "MIXED"
             ? "mixed"
             : "cash",
-    status: statusRaw === "SETTLED" ? "settled" : "pending",
+    status:
+      statusRaw === "CANCELLED" || statusRaw === "CANCELED"
+        ? "cancelled"
+        : statusRaw === "SETTLED"
+          ? "settled"
+          : "pending",
+    backendStatus: statusRaw || undefined,
+    paidAmount: num(raw.paidAmount),
     note: str(raw.internalNote),
   };
 }
@@ -1620,9 +1611,14 @@ export function mapBackendPurchase(raw: Json): WholesalePurchase {
           : str(raw.settlementMethod) === "MIXED"
             ? "mixed"
             : "transfer",
-    status: num(raw.paidAmount) >= num(raw.total) && num(raw.total) > 0
-      ? "settled"
-      : "pending",
+    status:
+      str(raw.status) === "CANCELLED" || str(raw.status) === "CANCELED"
+        ? "cancelled"
+        : num(raw.paidAmount) >= num(raw.total) && num(raw.total) > 0
+          ? "settled"
+          : "pending",
+    backendStatus: str(raw.status) || undefined,
+    paidAmount: num(raw.paidAmount),
     note: str(raw.note),
     items: asArray(raw.items).map((it) => ({
       id: str(it.id),
@@ -1865,7 +1861,12 @@ export function mapBackendPaymentDoc(raw: Json): InStorePayment {
       str(raw.direction) === "PAYMENT_TO_SUPPLIER"
         ? "pay_to_supplier"
         : "receive_from_customer",
-    status: str(raw.status) === "PENDING" ? "pending" : "recorded",
+    status:
+      str(raw.status) === "CANCELLED" || str(raw.status) === "CANCELED"
+        ? "cancelled"
+        : str(raw.status) === "PENDING"
+          ? "pending"
+          : "recorded",
     trackingNumber: str(raw.trackingNo),
     relatedInvoiceCode: null,
     checkNumber: null,
@@ -2221,7 +2222,7 @@ export async function fetchLiveSalesChart(
       revenue: num(p.sales ?? p.revenue),
       orders: num(p.orders),
     }));
-    return points.length ? points : null;
+    return points;
   } catch {
     return null;
   }
@@ -2273,4 +2274,75 @@ export async function liveSaveSmsTemplate(
     `/api/v1/admin/sms-templates/${encodeURIComponent(backendKey)}`,
     { method: "PATCH", body: { body, enabled } },
   );
+}
+
+/* Inventory kardex (live movements; sample movements stay mock-only) */
+export interface LiveStockMovement {
+  id: string;
+  date: string;
+  productId: string;
+  productName: string;
+  variantId: string;
+  variantLabel: string;
+  sku: string;
+  type: string;
+  delta: number;
+  stockAfter: number;
+  refCode?: string;
+  reason?: string;
+  note?: string;
+  actorName: string;
+}
+
+const MOVEMENT_TYPE_MAP: Record<string, string> = {
+  ONLINE_ORDER: "online_sale",
+  ONLINE_SALE: "online_sale",
+  POS_SALE: "in_store_sale",
+  IN_STORE_SALE: "in_store_sale",
+  SALES_INVOICE: "in_store_sale",
+  PURCHASE: "wholesale_purchase",
+  WHOLESALE_PURCHASE: "wholesale_purchase",
+  MANUAL_ADJUSTMENT: "manual_adjustment",
+  ADJUSTMENT: "manual_adjustment",
+  RETURN: "return_cancel",
+  CANCEL: "return_cancel",
+  ORDER_CANCEL: "return_cancel",
+};
+
+export async function fetchLiveInventoryMovements(): Promise<
+  LiveStockMovement[]
+> {
+  const res = await apiRequest<unknown>("/api/v1/admin/inventory/movements", {
+    query: { limit: 100 },
+  });
+  return asArray(res).map((raw) => {
+    const variant = (raw.variant as Json) ?? {};
+    const product = (raw.product as Json) ?? (variant.product as Json) ?? {};
+    const typeRaw = str(raw.type, str(raw.movementType, str(raw.reasonType)));
+    return {
+      id: str(raw.id),
+      date: str(raw.createdAt, str(raw.date, new Date().toISOString())),
+      productId: str(raw.productId, str(product.id)),
+      productName: str(
+        raw.productName,
+        str(product.name, str(product.title, "محصول")),
+      ),
+      variantId: str(raw.variantId, str(variant.id)),
+      variantLabel: str(
+        raw.variantLabel,
+        str(variant.weightLabel, str(variant.sku)),
+      ),
+      sku: str(raw.sku, str(variant.sku)),
+      type: MOVEMENT_TYPE_MAP[typeRaw.toUpperCase()] ?? "manual_adjustment",
+      delta: num(raw.delta ?? raw.quantityDelta ?? raw.quantity),
+      stockAfter: num(raw.balanceAfter ?? raw.stockAfter ?? raw.balance),
+      refCode: str(raw.referenceCode, str(raw.refCode)) || undefined,
+      reason: str(raw.reason) || undefined,
+      note: str(raw.note) || undefined,
+      actorName: str(
+        raw.actorName,
+        str((raw.actor as Json)?.fullName, "سیستم"),
+      ),
+    };
+  });
 }

@@ -33,7 +33,7 @@ export function TrackResult({ order, onReset }: TrackResultProps) {
             dir="ltr"
             className="rounded-full bg-surface-light px-3 py-1 text-xs font-bold tabular-nums text-brand-dark"
           >
-            {order.code}
+            {`#${order.code.replace(/^#+/, "")}`}
           </span>
           <OrderStatusBadge order={order} />
         </div>

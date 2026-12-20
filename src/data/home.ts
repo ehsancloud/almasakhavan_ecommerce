@@ -15,7 +15,7 @@ export interface HomeProductItem {
   image: string;
   imageFit?: "cover" | "contain";
   href: string;
-  badge: ProductBadgeConfig;
+  badge?: ProductBadgeConfig;
   /** Default cart weight in grams (falls back to 5000g for legacy rice items). */
   weightGrams?: number;
   category?: ProductCategory;
@@ -270,11 +270,11 @@ export const FOOTER_LINK_GROUPS: FooterLinkGroup[] = [
     links: [
       { label: "ورود به حساب", href: "/login" },
       { label: "پیگیری سفارش", href: "/track" },
-      { label: "راهنمای خرید", href: "/guide" },
-      { label: "پروسه ارسال", href: "/shipping" },
-      { label: "شرایط بازگشت کالا", href: "/returns" },
-      { label: "سوالات متداول", href: "/faq" },
-      { label: "پشتیبانی", href: "/support" },
+      { label: "راهنمای خرید", href: "/blog" },
+      { label: "قوانین و مقررات", href: "/terms" },
+      { label: "حریم خصوصی", href: "/privacy" },
+      { label: "سوالات متداول", href: "/contact" },
+      { label: "پشتیبانی", href: "/contact" },
     ],
   },
   {
@@ -282,8 +282,8 @@ export const FOOTER_LINK_GROUPS: FooterLinkGroup[] = [
     links: [
       { label: "صفحه اصلی", href: "/" },
       { label: "محصولات", href: "/products" },
-      { label: "زعفران", href: "/products?category=saffron" },
-      { label: "چای", href: "/products?category=tea" },
+      { label: "برنج طارم", href: "/products?category=tarom" },
+      { label: "برنج هاشمی", href: "/products?category=hashemi" },
       { label: "فروش ویژه", href: "/products?discount=true" },
       { label: "فروش عمده", href: "/wholesale" },
       { label: "درباره ما", href: "/about" },

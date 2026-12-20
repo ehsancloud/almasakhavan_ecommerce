@@ -1,6 +1,12 @@
 "use client";
 
-import { useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
+import { IS_LIVE_API } from "@/config/env";
+import {
+  fetchLiveAdminCustomers,
+  fetchLiveParties,
+  mapBackendPartyCustomer,
+} from "@/lib/live-mutations";
 import { INITIAL_ADMIN_CUSTOMERS } from "@/lib/admin/customers-store";
 import { INITIAL_IN_STORE_CUSTOMERS } from "@/lib/in-store/mock-data";
 import { toCanonicalMobile } from "@/lib/mobile";
@@ -302,7 +308,162 @@ function getSnapshot(): string {
   }
 }
 
+
+/* ------------------------------------------------------------------ */
+/* Live sync: merge real online customers + POS parties by mobile so   */
+/* a customer shared between channels resolves in both panels (the    */
+/* seed-only list made POS profiles of online customers "not found"). */
+/* ------------------------------------------------------------------ */
+
+let lastLiveUnifiedSync = 0;
+let liveUnifiedSyncDone = false;
+
+function syncLiveUnifiedCustomers(onDone: () => void) {
+  if (!IS_LIVE_API) return;
+  if (Date.now() - lastLiveUnifiedSync < 30_000) {
+    if (liveUnifiedSyncDone) onDone();
+    return;
+  }
+  lastLiveUnifiedSync = Date.now();
+  Promise.allSettled([
+    fetchLiveAdminCustomers(),
+    fetchLiveParties("CUSTOMER").then((rows) => rows.map(mapBackendPartyCustomer)),
+  ])
+    .then(([adminResult, partyResult]) => {
+      const byMobile = new Map<string, UnifiedCustomer>();
+      const put = (customer: UnifiedCustomer) => {
+        const existing = byMobile.get(customer.mobile);
+        if (!existing) {
+          byMobile.set(customer.mobile, customer);
+          return;
+        }
+        byMobile.set(customer.mobile, {
+          ...existing,
+          // Keep the POS party id when present: POS routes/invoices key on it.
+          id: customer.channels.includes("in_store") ? customer.id : existing.id,
+          fullName: existing.fullName || customer.fullName,
+          email: existing.email || customer.email,
+          landline: existing.landline || customer.landline,
+          nationalCode: existing.nationalCode || customer.nationalCode,
+          address: existing.address || customer.address,
+          balance: customer.channels.includes("in_store")
+            ? customer.balance
+            : existing.balance,
+          balanceType: customer.channels.includes("in_store")
+            ? customer.balanceType
+            : existing.balanceType,
+          channels: Array.from(
+            new Set([...existing.channels, ...customer.channels]),
+          ),
+          orderCountBaseline: Math.max(
+            existing.orderCountBaseline,
+            customer.orderCountBaseline,
+          ),
+          totalSpentBaseline: Math.max(
+            existing.totalSpentBaseline,
+            customer.totalSpentBaseline,
+          ),
+        });
+      };
+
+      if (adminResult.status === "fulfilled") {
+        for (const adm of adminResult.value) {
+          const mobile = toCanonicalMobile(adm.mobile) ?? adm.mobile;
+          if (!mobile) continue;
+          put({
+            id: adm.id,
+            fullName: adm.fullName,
+            mobile,
+            email: adm.email,
+            landline: "",
+            nationalCode: "",
+            province: adm.address.province,
+            city: adm.address.city,
+            address: adm.address.street,
+            postalCode: adm.address.postalCode,
+            addresses: adm.address.street
+              ? [
+                  {
+                    id: `addr-${adm.id}-1`,
+                    label: "آدرس پیش‌فرض",
+                    province: adm.address.province,
+                    city: adm.address.city,
+                    street: adm.address.street,
+                    postalCode: adm.address.postalCode,
+                  },
+                ]
+              : [],
+            group: "مشتری آنلاین",
+            balance: 0,
+            balanceType: "settled",
+            status: adm.status,
+            note: "",
+            channels: ["online"],
+            orderCountBaseline: adm.orderCount,
+            totalSpentBaseline: adm.totalSpent,
+            lastActivityAt: adm.lastOrderAt ?? adm.joinedAt,
+            createdAt: adm.joinedAt,
+          });
+        }
+      }
+      if (partyResult.status === "fulfilled") {
+        for (const party of partyResult.value) {
+          const mobile = toCanonicalMobile(party.mobile) ?? party.mobile;
+          if (!mobile) continue;
+          put({
+            id: party.id,
+            fullName: party.fullName,
+            mobile,
+            email: "",
+            landline: party.landline,
+            nationalCode: party.nationalCode,
+            province: party.province ?? "مرکزی",
+            city: party.city ?? "اراک",
+            address: party.address,
+            postalCode: "",
+            addresses: party.address
+              ? [
+                  {
+                    id: `addr-${party.id}-1`,
+                    label: "آدرس ثبت‌شده",
+                    province: party.province ?? "مرکزی",
+                    city: party.city ?? "اراک",
+                    street: party.address,
+                    postalCode: "",
+                  },
+                ]
+              : [],
+            group: party.group || "مشتری حضوری",
+            balance: party.balance,
+            balanceType: party.balanceType,
+            status: party.status,
+            note: party.note,
+            channels: ["in_store"],
+            orderCountBaseline: 0,
+            totalSpentBaseline: 0,
+            lastActivityAt: party.createdAt,
+            createdAt: party.createdAt,
+          });
+        }
+      }
+
+      // Only replace the local list when at least one source answered;
+      // a failed fetch must not wipe it with seed/sample data.
+      if (byMobile.size > 0) {
+        writeUnifiedCustomers(Array.from(byMobile.values()));
+      }
+    })
+    .finally(() => {
+      liveUnifiedSyncDone = true;
+      onDone();
+    });
+}
+
 export function useUnifiedCustomers() {
+  const [liveReady, setLiveReady] = useState(!IS_LIVE_API || liveUnifiedSyncDone);
+  useEffect(() => {
+    syncLiveUnifiedCustomers(() => setLiveReady(true));
+  }, []);
   const raw = useSyncExternalStore(subscribe, getSnapshot, () => SERVER_SNAPSHOT);
   let customers: UnifiedCustomer[] = INITIAL_UNIFIED_CUSTOMERS;
   try {
@@ -312,8 +473,10 @@ export function useUnifiedCustomers() {
     customers = INITIAL_UNIFIED_CUSTOMERS;
   }
   return {
-    customers,
+    // In live mode never flash the seed/sample customers before the
+    // first sync lands.
+    customers: IS_LIVE_API && !liveReady ? [] : customers,
     save: writeUnifiedCustomers,
-    ready: true,
+    ready: liveReady,
   };
 }

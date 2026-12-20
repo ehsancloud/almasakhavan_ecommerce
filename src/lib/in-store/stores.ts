@@ -194,14 +194,20 @@ function isThisMonthTehran(iso: string): boolean {
 
 export function getInStoreSalesStats(invoices: readonly InStoreInvoice[]) {
   if (IS_LIVE_API) {
-    const today = invoices.filter((i) => isTodayTehran(i.date));
+    const active = invoices.filter((i) => i.status !== "cancelled");
+    const today = active.filter((i) => isTodayTehran(i.date));
     return {
       todaySalesAmount: today.reduce((sum, i) => sum + i.total, 0),
       todayInvoiceCount: today.length,
-      settledCount: invoices.filter((i) => i.status === "settled").length,
-      receivableBalance: invoices
+      settledCount: active.filter((i) => i.status === "settled").length,
+      // Receivable = unsettled remainder, not full pending totals
+      // (partially-settled invoices only owe the balance).
+      receivableBalance: active
         .filter((i) => i.status === "pending")
-        .reduce((sum, i) => sum + i.total, 0),
+        .reduce(
+          (sum, i) => sum + Math.max(0, i.total - (i.paidAmount ?? 0)),
+          0,
+        ),
     };
   }
   const baseCount = INITIAL_IN_STORE_INVOICES.length;
@@ -284,15 +290,19 @@ export function getInStorePurchaseStats(
   suppliers: readonly Supplier[],
 ) {
   if (IS_LIVE_API) {
+    const active = purchases.filter((p) => p.status !== "cancelled");
     return {
-      monthlyAmount: purchases
+      monthlyAmount: active
         .filter((p) => isThisMonthTehran(p.date))
         .reduce((sum, p) => sum + p.total, 0),
-      purchaseCount: purchases.length,
+      purchaseCount: active.length,
       supplierCount: suppliers.length,
-      payableBalance: purchases
+      payableBalance: active
         .filter((p) => p.status === "pending")
-        .reduce((sum, p) => sum + p.total, 0),
+        .reduce(
+          (sum, p) => sum + Math.max(0, p.total - (p.paidAmount ?? 0)),
+          0,
+        ),
     };
   }
   const baseTotal = INITIAL_WHOLESALE_PURCHASES.reduce((sum, p) => sum + p.total, 0);
@@ -384,18 +394,19 @@ export function getInStorePaymentStats(
   customers: readonly InStoreCustomer[],
 ) {
   if (IS_LIVE_API) {
+    const recorded = payments.filter((p) => p.status === "recorded");
     return {
-      todayTotal: payments
+      todayTotal: recorded
         .filter((p) => isTodayTehran(p.date))
         .reduce((sum, p) => sum + p.amount, 0),
-      monthlyReceived: payments
+      monthlyReceived: recorded
         .filter(
           (p) =>
             p.direction === "receive_from_customer" &&
             isThisMonthTehran(p.date),
         )
         .reduce((sum, p) => sum + p.amount, 0),
-      paidToSuppliers: payments
+      paidToSuppliers: recorded
         .filter((p) => p.direction === "pay_to_supplier")
         .reduce((sum, p) => sum + p.amount, 0),
       customerBalance: customers
@@ -481,16 +492,25 @@ export function getInStoreReportStats(
   customers: readonly InStoreCustomer[],
   range: InStoreDateRangeKey = "all",
 ) {
-  const filteredInvoices = invoices.filter((inv) =>
-    matchesDateRange(inv.date, range),
+  const filteredInvoices = invoices.filter(
+    (inv) => inv.status !== "cancelled" && matchesDateRange(inv.date, range),
   );
   const totalSales = filteredInvoices.reduce((sum, i) => sum + i.total, 0);
   const invoiceCount = filteredInvoices.length;
   const averageSale =
     invoiceCount > 0 ? Math.round(totalSales / invoiceCount) : 0;
-  const receivableBalance = customers
-    .filter((c) => c.balanceType === "debtor")
-    .reduce((sum, c) => sum + c.balance, 0);
+  // Same receivable definition as the sales list: unsettled invoice
+  // remainders (customer debtor balance can include opening balances).
+  const receivableBalance = IS_LIVE_API
+    ? invoices
+        .filter((i) => i.status === "pending")
+        .reduce(
+          (sum, i) => sum + Math.max(0, i.total - (i.paidAmount ?? 0)),
+          0,
+        )
+    : customers
+        .filter((c) => c.balanceType === "debtor")
+        .reduce((sum, c) => sum + c.balance, 0);
 
   return { totalSales, invoiceCount, averageSale, receivableBalance };
 }
@@ -511,17 +531,17 @@ export function buildInStoreReportSummaries(data: {
   const computedIso = data.computedAtIso ?? new Date().toISOString();
   const computedLabel = formatJalaliDateTime(computedIso);
 
-  const filteredInvoices = data.invoices.filter((i) =>
-    matchesDateRange(i.date, range),
+  const filteredInvoices = data.invoices.filter(
+    (i) => i.status !== "cancelled" && matchesDateRange(i.date, range),
   );
-  const filteredPurchases = data.purchases.filter((p) =>
-    matchesDateRange(p.date, range),
+  const filteredPurchases = data.purchases.filter(
+    (p) => p.status !== "cancelled" && matchesDateRange(p.date, range),
   );
   const filteredReceivableChecks = data.checks.filter(
     (c) => c.type === "receivable" && matchesDateRange(c.dueDate, range),
   );
-  const filteredPayments = data.payments.filter((p) =>
-    matchesDateRange(p.date, range),
+  const filteredPayments = data.payments.filter(
+    (p) => p.status !== "cancelled" && matchesDateRange(p.date, range),
   );
   const debtorCustomers = data.customers.filter((c) => c.balanceType === "debtor");
 

@@ -1,4 +1,4 @@
-export type AdminRole = "super_admin" | "writer" | "support";
+export type AdminRole = "super_admin" | "writer" | "support" | "pos_manager";
 
 export type AdminDashboardMode = "full" | "content" | "support";
 

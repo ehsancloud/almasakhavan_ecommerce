@@ -9,6 +9,11 @@ import {
   smsProvider,
 } from "@/lib/sms/provider";
 import { IS_LIVE_API } from "@/config/env";
+import {
+  CUSTOMER_SESSION_COOKIE,
+  clearSessionPresenceCookie,
+  setSessionPresenceCookie,
+} from "@/lib/session-cookies";
 import { apiRequest } from "@/api/client";
 import { ApiError } from "@/api/errors";
 
@@ -159,8 +164,13 @@ interface LiveAuthResponse {
 }
 
 function cacheLiveProfile(user: AuthUser | null) {
-  if (user) writeJson(LIVE_PROFILE_KEY, user);
-  else removeKey(LIVE_PROFILE_KEY);
+  if (user) {
+    writeJson(LIVE_PROFILE_KEY, user);
+    setSessionPresenceCookie(CUSTOMER_SESSION_COOKIE);
+  } else {
+    removeKey(LIVE_PROFILE_KEY);
+    clearSessionPresenceCookie(CUSTOMER_SESSION_COOKIE);
+  }
   emitAuthChange();
 }
 
@@ -542,11 +552,13 @@ function readSessionUserId(): string | null {
 
 function startSession(userId: string) {
   writeJson(SESSION_KEY, { userId, startedAt: Date.now() });
+  setSessionPresenceCookie(CUSTOMER_SESSION_COOKIE);
   emitAuthChange();
 }
 
 export function logout() {
   removeKey(SESSION_KEY);
+  clearSessionPresenceCookie(CUSTOMER_SESSION_COOKIE);
   if (IS_LIVE_API) {
     cacheLiveProfile(null);
     void apiRequest("/api/v1/auth/customer/logout", {

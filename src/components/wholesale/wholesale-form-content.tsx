@@ -17,7 +17,7 @@ import { Header } from "@/components/layout/header";
 import { Footer } from "@/components/layout/footer";
 import { Button } from "@/components/ui/button";
 import { useCart } from "@/context/cart-context";
-import { SITE_CONTACT } from "@/data/site";
+import { useSiteContact } from "@/lib/site-contact";
 import { toCanonicalMobile } from "@/lib/mobile";
 import { toPersianDigits } from "@/lib/format";
 import { smsProvider } from "@/lib/sms/provider";
@@ -32,6 +32,7 @@ const COOLDOWN_MS = 30_000;
  * No tiered pricing is shown on the site; the team follows up manually.
  */
 export function WholesaleFormContent() {
+  const siteContact = useSiteContact();
   const { totalCount } = useCart();
 
   const [fullName, setFullName] = useState("");
@@ -309,11 +310,11 @@ export function WholesaleFormContent() {
             <div className="border-t border-border-subtle pt-4 text-xs text-text-muted">
               <p>تماس مستقیم دفتر فروش:</p>
               <a
-                href={SITE_CONTACT.phoneHref}
+                href={siteContact.phoneHref}
                 className="mt-1 inline-flex items-center gap-1.5 font-bold text-brand-dark hover:text-brand-primary"
               >
                 <PhoneIcon className="h-4 w-4" />
-                {SITE_CONTACT.phoneDisplay}
+                {siteContact.phoneDisplay}
               </a>
             </div>
           </aside>

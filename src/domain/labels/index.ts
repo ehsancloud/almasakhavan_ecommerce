@@ -19,6 +19,7 @@ export const ROLE_LABELS_FA: Record<DomainAdminRole, string> = {
   super_admin: "مدیر کل",
   writer: "نویسنده",
   support: "پشتیبان",
+  pos_manager: "مدیر حضوری",
 };
 
 export const CHECK_TYPE_LABELS_FA: Record<DomainCheckType, string> = {

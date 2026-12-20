@@ -16,6 +16,7 @@ import type {
   AdminCustomerStatus,
 } from "@/lib/admin/crm-types";
 import { toCanonicalMobile } from "@/lib/mobile";
+import { fetchLiveAdminOrders } from "@/lib/live-api";
 
 /**
  * CUSTOMERS MOCK ADAPTER — single seam to replace with `/api/admin/customers`.
@@ -321,8 +322,86 @@ let lastLiveCustomersSync = 0;
 function syncLiveCustomers() {
   if (!IS_LIVE_API || Date.now() - lastLiveCustomersSync < 30_000) return;
   lastLiveCustomersSync = Date.now();
-  fetchLiveAdminCustomers()
-    .then((customers) => writeCustomers(customers))
+  Promise.allSettled([fetchLiveAdminCustomers(), fetchLiveAdminOrders()])
+    .then(([customersResult, ordersResult]) => {
+      if (customersResult.status !== "fulfilled") {
+        lastLiveCustomersSync = 0;
+        return;
+      }
+      const customers = [...customersResult.value];
+      // Real order customers who never registered (or are missing from
+      // /admin/customers) still belong in the list, keyed by mobile.
+      if (ordersResult.status === "fulfilled") {
+        const byMobile = new Map(
+          customers.map((c) => [toCanonicalMobile(c.mobile) ?? c.mobile, c]),
+        );
+        for (const order of ordersResult.value) {
+          const mobile =
+            toCanonicalMobile(order.customerMobile) ?? order.customerMobile;
+          if (!mobile) continue;
+          const existing = byMobile.get(mobile);
+          const orderSpent =
+            order.backendStatus === "CANCELED" ||
+            order.backendStatus === "CANCELLED"
+              ? 0
+              : order.total;
+          if (existing) {
+            existing.orderCount = Math.max(existing.orderCount, 0);
+            if (!existing.lastOrderAt || order.createdAt > existing.lastOrderAt) {
+              existing.lastOrderAt = order.createdAt;
+            }
+          } else {
+            const derived: AdminCustomer = {
+              id: order.customerId || `order-customer-${mobile}`,
+              fullName: order.customerName || "مشتری سفارش",
+              mobile,
+              email: "",
+              joinedAt: order.createdAt,
+              orderCount: 1,
+              totalSpent: orderSpent,
+              lastOrderAt: order.createdAt,
+              status: "active",
+              address: {
+                province: "",
+                city: "",
+                street: order.shippingAddress === "—" ? "" : order.shippingAddress,
+                postalCode: "",
+              },
+            };
+            byMobile.set(mobile, derived);
+            customers.push(derived);
+          }
+        }
+        // Recompute order counts/spend for derived + matched customers
+        // from the orders themselves when the API aggregate is absent.
+        const orderAgg = new Map<string, { count: number; spent: number }>();
+        for (const order of ordersResult.value) {
+          const mobile =
+            toCanonicalMobile(order.customerMobile) ?? order.customerMobile;
+          if (!mobile) continue;
+          const agg = orderAgg.get(mobile) ?? { count: 0, spent: 0 };
+          agg.count += 1;
+          if (
+            order.backendStatus !== "CANCELED" &&
+            order.backendStatus !== "CANCELLED" &&
+            order.backendStatus !== "REFUNDED"
+          ) {
+            agg.spent += order.total;
+          }
+          orderAgg.set(mobile, agg);
+        }
+        for (const customer of customers) {
+          const agg = orderAgg.get(
+            toCanonicalMobile(customer.mobile) ?? customer.mobile,
+          );
+          if (agg) {
+            if (customer.orderCount === 0) customer.orderCount = agg.count;
+            if (customer.totalSpent === 0) customer.totalSpent = agg.spent;
+          }
+        }
+      }
+      writeCustomers(customers);
+    })
     .catch(() => {
       lastLiveCustomersSync = 0;
     });

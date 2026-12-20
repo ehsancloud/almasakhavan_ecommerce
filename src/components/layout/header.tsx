@@ -16,6 +16,7 @@ import { PRODUCT_CATEGORIES } from "@/data/home";
 import { cn } from "@/lib/cn";
 import { toPersianDigits } from "@/lib/format";
 import { revalidateLiveSession, useAuth } from "@/lib/auth";
+import { useAdminAuth } from "@/lib/admin/auth";
 
 export interface NavItem {
   label: string;
@@ -64,6 +65,12 @@ export function Header({
   className,
 }: HeaderProps) {
   const { user } = useAuth();
+  const { user: adminUser } = useAdminAuth();
+  const adminPanelHref = adminUser
+    ? adminUser.role === "pos_manager"
+      ? "/in-store"
+      : "/admin"
+    : null;
   const pathname = usePathname();
   // Signed-in customers get the account link on every page (cart, checkout,
   // blog, …), not only where a caller remembered to pass accountHref.
@@ -356,6 +363,18 @@ export function Header({
                 </Link>
               )}
 
+              {adminPanelHref && (
+                <Link
+                  href={adminPanelHref}
+                  className={cn(
+                    "flex shrink-0 items-center gap-1.5 rounded-full border border-brand-primary/30 bg-surface-light px-4 text-sm font-bold text-brand-dark transition-all duration-300 hover:bg-brand-light",
+                    isScrolled ? "h-9" : "h-10",
+                  )}
+                >
+                  پنل مدیریت
+                </Link>
+              )}
+
               {effectiveAccountHref ? (
                 <Link
                   href={effectiveAccountHref}
@@ -564,6 +583,18 @@ export function Header({
                 <TruckIcon className="h-4 w-4" />
                 پیگیری سفارش
               </Link>
+
+              {adminPanelHref && (
+                <Link
+                  href={adminPanelHref}
+                  tabIndex={isMenuOpen ? 0 : -1}
+                  onClick={closePanels}
+                  className="flex items-center gap-2 rounded-2xl bg-surface-light px-4 py-2.5 text-sm font-bold text-brand-dark transition-colors hover:bg-brand-light"
+                >
+                  <UserIcon className="h-4 w-4" />
+                  پنل مدیریت
+                </Link>
+              )}
 
               {effectiveAccountHref ? (
                 <Link

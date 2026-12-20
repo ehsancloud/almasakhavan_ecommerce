@@ -46,6 +46,7 @@ import {
 import { cn } from "@/lib/cn";
 import { IS_LIVE_API } from "@/config/env";
 import { fetchLiveProduct, fetchLiveProducts } from "@/lib/live-api";
+import { ProductPageSkeleton } from "@/components/skeletons/page-skeletons";
 import {
   fetchLiveWishlistSlugs,
   fireLive,
@@ -87,6 +88,7 @@ export function ProductDetailContent({
   product: initialProduct,
 }: ProductDetailContentProps) {
   const [liveProduct, setLiveProduct] = useState<CatalogProduct | null>(null);
+  const [liveChecked, setLiveChecked] = useState(!IS_LIVE_API);
   const [liveSimilar, setLiveSimilar] = useState<CatalogProduct[] | null>(null);
   const product = liveProduct ?? initialProduct;
 
@@ -94,13 +96,17 @@ export function ProductDetailContent({
     if (!IS_LIVE_API) return;
     let cancelled = false;
     fetchLiveProduct(initialProduct.id).then((fetched) => {
-      if (!cancelled && fetched) setLiveProduct(fetched);
+      if (cancelled) return;
+      if (fetched) setLiveProduct(fetched);
+      setLiveChecked(true);
     });
     fetchLiveProducts()
       .then((products) => {
-        if (!cancelled && products.length > 0) setLiveSimilar(products);
+        if (!cancelled) setLiveSimilar(products);
       })
-      .catch(() => {});
+      .catch(() => {
+        if (!cancelled) setLiveSimilar([]);
+      });
     return () => {
       cancelled = true;
     };
@@ -174,7 +180,10 @@ export function ProductDetailContent({
     currentOriginalPrice,
   );
 
-  const similarSource = liveSimilar ?? CATALOG_PRODUCTS;
+  // Live: loading/empty instead of flashing sample related products.
+  const similarSource = IS_LIVE_API
+    ? (liveSimilar ?? [])
+    : CATALOG_PRODUCTS;
   const similarProducts = [
     ...similarSource.filter(
       (item) => item.id !== product.id && item.category === product.category,
@@ -239,12 +248,19 @@ export function ProductDetailContent({
     tabsSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
 
-  // One consistent count everywhere: the approved reviews actually listed
-  // in the reviews tab (not the catalog aggregate, e.g. ۱۲۲ vs ۱).
+  // One consistent count everywhere. Live mode follows the API
+  // (reviewCount/rating from the product payload; the reviews tab shows
+  // the same count). Mock mode counts the approved reviews actually
+  // listed in the tab.
   const { reviews: allReviews } = useProductReviews();
-  const approvedReviewCount = allReviews.filter(
-    (r) => r.status === "approved" && r.productId === product.id,
-  ).length;
+  const approvedReviewCount = IS_LIVE_API
+    ? product.reviewCount
+    : allReviews.filter(
+        (r) => r.status === "approved" && r.productId === product.id,
+      ).length;
+
+  // Live mode: skeleton instead of flashing sample price/badge/rating.
+  if (IS_LIVE_API && !liveChecked) return <ProductPageSkeleton />;
 
   const badgeIcon =
     product.badge?.icon === "flame" ? (

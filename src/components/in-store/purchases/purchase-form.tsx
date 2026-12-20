@@ -142,9 +142,9 @@ function PurchaseFormInner({
   );
   const [settlementMethod, setSettlementMethod] =
     useState<PurchaseSettlementMethod>(existing?.settlementMethod ?? "transfer");
-  const [paymentStatus, setPaymentStatus] = useState<"settled" | "pending">(
-    existing?.status ?? "pending",
-  );
+  const [paymentStatus, setPaymentStatus] = useState<
+    "settled" | "pending" | "cancelled"
+  >(existing?.status ?? "pending");
   const [note, setNote] = useState(existing?.note ?? "");
 
   // Quick-add supplier modal state

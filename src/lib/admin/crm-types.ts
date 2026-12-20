@@ -42,6 +42,9 @@ export interface AdminOrder {
   shippingAddress: string;
   createdAt: string;
   status: AdminOrderStatus;
+  /** Raw backend status (live only), e.g. "CANCELED" — the UI status map
+   * collapses canceled/refunded into "completed", so totals need this. */
+  backendStatus?: string;
   items: AdminOrderItem[];
   subtotal: number;
   discount?: number;

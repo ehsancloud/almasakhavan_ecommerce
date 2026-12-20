@@ -449,9 +449,14 @@ export function InStoreDashboardView() {
         bucket[key] += amount;
         buckets.set(bucketKey, bucket);
       };
-      for (const invoice of invoices) add(invoice.date, invoice.total, "sales");
+      for (const invoice of invoices) {
+        if (invoice.status !== "cancelled") add(invoice.date, invoice.total, "sales");
+      }
       for (const payment of payments) {
-        if (payment.direction === "receive_from_customer") {
+        if (
+          payment.direction === "receive_from_customer" &&
+          payment.status === "recorded"
+        ) {
           add(payment.date, payment.amount, "payments");
         }
       }
@@ -522,15 +527,15 @@ export function InStoreDashboardView() {
       >
         <InStoreStatCard
           title="فروش حضوری امروز"
-          value={liveNum("todaySales") ?? salesStats.todaySalesAmount}
+          value={IS_LIVE_API ? salesStats.todaySalesAmount : (liveNum("todaySales") ?? salesStats.todaySalesAmount)}
           unit="تومان"
-          growthLabel="رشد ۱۵٪"
+          growthLabel={IS_LIVE_API ? "امروز" : "رشد ۱۵٪"}
           variant="green"
           icon={<WalletIcon className="h-4.5 w-4.5" />}
         />
         <InStoreStatCard
           title="چک‌های در انتظار"
-          value={liveNum("pendingCheques") ?? checkStats.pendingCount}
+          value={IS_LIVE_API ? checkStats.pendingCount : (liveNum("pendingCheques") ?? checkStats.pendingCount)}
           unit="فقره"
           growthLabel="سررسید نزدیک"
           growthTone="warning"
@@ -539,17 +544,17 @@ export function InStoreDashboardView() {
         />
         <InStoreStatCard
           title="پرداخت‌های امروز"
-          value={liveNum("todayPayments") ?? paymentStats.todayTotal}
+          value={IS_LIVE_API ? paymentStats.todayTotal : (liveNum("todayPayments") ?? paymentStats.todayTotal)}
           unit="تومان"
-          growthLabel="رشد ۱۲٪"
+          growthLabel={IS_LIVE_API ? "امروز" : "رشد ۱۲٪"}
           variant="blue"
           icon={<CreditCardIcon className="h-4.5 w-4.5" />}
         />
         <InStoreStatCard
           title="مشتریان فعال"
-          value={liveNum("activeCustomers") ?? customerStats.activeCount}
+          value={IS_LIVE_API ? customerStats.activeCount : (liveNum("activeCustomers") ?? customerStats.activeCount)}
           unit="نفر"
-          growthLabel="رشد ۸٪"
+          growthLabel={IS_LIVE_API ? "امروز" : "رشد ۸٪"}
           variant="purple"
           icon={<UsersIcon className="h-4.5 w-4.5" />}
         />

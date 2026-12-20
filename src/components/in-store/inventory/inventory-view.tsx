@@ -177,7 +177,7 @@ export function InStoreInventoryView() {
     <div className="flex flex-col gap-5 sm:gap-6">
       <AdminPageHeader
         title="انبار و موجودی"
-        subtitle="موجودی یکپارچه سایت و فروشگاه حضوری به‌همراه کاردکس گردش انبار"
+        subtitle={`موجودی یکپارچه سایت و فروشگاه حضوری به‌همراه کاردکس گردش انبار · ${formatAdminNumber(stats.totalProducts)} محصول · ${formatAdminNumber(stats.totalVariants)} واریانت`}
         action={
           <Button
             type="button"

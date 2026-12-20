@@ -1,7 +1,9 @@
 "use client";
 
-import { useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
+import { IS_LIVE_API } from "@/config/env";
 import {
+  fetchLiveInventoryMovements,
   fireLive,
   isBackendId,
   liveAdjustInventory,
@@ -323,6 +325,8 @@ export function flattenInventoryRows(
 export function getInventoryStats(products: readonly AdminProduct[]) {
   const rows = flattenInventoryRows(products);
   return {
+    totalVariants: rows.length,
+    totalProducts: new Set(rows.map((r) => r.productId)).size,
     totalUnits: rows.reduce((sum, r) => sum + Math.max(0, r.variant.stock), 0),
     inStockVariants: rows.filter((r) => r.status === "in_stock").length,
     lowStockVariants: rows.filter((r) => r.status === "low_stock").length,
@@ -482,11 +486,40 @@ function getMovementsSnapshot(): string {
 }
 
 export function useInventoryMovements() {
+  // Live mode: kardex comes from the backend; sample movements are
+  // mock-only and must never show (loading = empty, failure = empty).
+  const [liveMovements, setLiveMovements] = useState<StockMovement[] | null>(
+    null,
+  );
+  useEffect(() => {
+    if (!IS_LIVE_API) return;
+    let cancelled = false;
+    fetchLiveInventoryMovements()
+      .then((movements) => {
+        if (!cancelled) {
+          setLiveMovements(
+            movements.map((movement) => ({
+              ...movement,
+              type: movement.type as StockMovementType,
+            })),
+          );
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setLiveMovements([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
   const raw = useSyncExternalStore(
     subscribeMovements,
     getMovementsSnapshot,
     () => SERVER_MOVEMENTS_SNAPSHOT,
   );
+  if (IS_LIVE_API) {
+    return { movements: liveMovements ?? [], ready: liveMovements !== null };
+  }
   try {
     const parsed = JSON.parse(raw) as StockMovement[];
     return {

@@ -74,6 +74,7 @@ const BADGE_LABELS: Record<string, string> = {
   SALE: "تخفیف ویژه",
   SPECIAL: "پیشنهاد ویژه",
   SPECIAL_OFFER: "پیشنهاد ویژه",
+  SPECIAL_DISCOUNT: "تخفیف ویژه",
   FEATURED: "محصول ویژه",
   PREMIUM: "ممتاز",
   LIMITED: "تعداد محدود",
@@ -188,6 +189,18 @@ export function mapBackendProduct(raw: Json): CatalogProduct {
       : undefined,
     rating: num(raw.rating ?? raw.ratingAvg),
     reviewCount: num(raw.reviewCount),
+    liveReviews: Array.isArray(raw.reviews)
+      ? asArray(raw.reviews).map((r) => ({
+          id: str(r.id),
+          authorName: str(
+            r.authorName,
+            str((r.customer as Json)?.fullName, str(r.customerName, "مشتری")),
+          ),
+          rating: num(r.rating, 5),
+          comment: str(r.body, str(r.comment)),
+          createdAt: str(r.createdAt),
+        }))
+      : undefined,
     origin,
     highlights: specs.slice(0, 4).map((s) => `${str(s.key)}: ${str(s.value)}`),
     variants: variants.length > 0 ? variants : undefined,
@@ -227,7 +240,9 @@ export function catalogToHomeItem(product: CatalogProduct): HomeProductItem {
     image: product.image,
     imageFit: product.imageFit,
     href: product.href,
-    badge: product.badge ?? { label: "پیشنهاد ویژه", variant: "green" },
+    // Same badge assignment as catalog/detail: only the backend badge,
+    // never an invented "پیشنهاد ویژه" on every home card.
+    badge: product.badge,
     weightGrams: baseWeight,
     category: product.category,
     variantId: product.variants?.find((v) => v.weight === baseWeight)?.id,
@@ -242,6 +257,14 @@ export async function fetchLiveCategories(): Promise<CategoryItem[]> {
   });
   return asArray(res)
     .filter((c) => str(c.status, "ACTIVE") === "ACTIVE")
+    // Hide empty categories (e.g. برنج دودی with 0 products) from the
+    // storefront tiles; only when the API actually reports a count.
+    .filter(
+      (c) =>
+        c.productCount === undefined ||
+        c.productCount === null ||
+        num(c.productCount) > 0,
+    )
     .map((c) => {
       const slug = str(c.slug);
       return {
@@ -324,8 +347,12 @@ export function mapBackendAdminOrder(raw: Json): AdminOrder {
   const createdAt = str(raw.createdAt, new Date().toISOString());
   const status = ADMIN_STATUS_MAP[str(raw.status)] ?? "pending_review";
   return {
-    code: str(raw.code, str(raw.number, str(raw.id))),
-    customerId: str(customer.id, "live-customer"),
+    // Backend code is "#10004"; the canonical in-app code is "10004"
+    // (display adds the #). Keeping the # broke detail-route lookups and
+    // turned account "مشاهده" links into dead #anchors.
+    code: str(raw.code, str(raw.number, str(raw.id))).replace(/^#+/, ""),
+    backendStatus: str(raw.status) || undefined,
+    customerId: str(raw.customerId, str(customer.id, "live-customer")),
     customerName: str(raw.customerName, str(customer.fullName, "مشتری")),
     customerMobile: str(raw.customerMobile, str(customer.mobile)),
     paymentMethod: "زرین‌پال (آنلاین)",
@@ -412,8 +439,8 @@ export function mapBackendAccountOrder(raw: Json): DemoOrder {
       : (ACCOUNT_STATUS_MAP[str(raw.status)] ?? "awaiting-payment");
   const nameParts = str(address.receiverName).split(" ");
   return {
-    code: str(raw.code, str(raw.number, str(raw.id))),
-    mobile: str(address.receiverMobile),
+    code: str(raw.code, str(raw.number, str(raw.id))).replace(/^#+/, ""),
+    mobile: str(address.receiverMobile, str(raw.customerMobile)),
     createdAt,
     status,
     items: asArray(raw.items).map((it) => ({

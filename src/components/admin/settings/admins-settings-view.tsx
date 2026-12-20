@@ -326,6 +326,7 @@ export function AdminUsersSettingsView() {
             <option value="super_admin">مدیر کل</option>
             <option value="writer">نویسنده</option>
             <option value="support">پشتیبان</option>
+            <option value="pos_manager">مدیر حضوری</option>
           </SelectField>
 
           <PasswordField

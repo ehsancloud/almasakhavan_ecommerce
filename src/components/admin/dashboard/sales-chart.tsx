@@ -50,10 +50,17 @@ export function AdminSalesChart({ className }: { className?: string }) {
     };
   }, [range]);
 
-  const points =
-    IS_LIVE_API && livePoints && livePoints.length > 0
+  const points = IS_LIVE_API
+    ? livePoints && livePoints.length > 0
       ? livePoints
-      : SALES_CHART_SERIES[range];
+      : // Loading/empty in live mode: flat zero series with the range
+        // labels, never the sample revenue curve.
+        SALES_CHART_SERIES[range].map((point) => ({
+          ...point,
+          revenue: 0,
+          orders: 0,
+        }))
+    : SALES_CHART_SERIES[range];
 
   const chart = useMemo(() => {
     const maxRaw = Math.max(...points.map((p) => p.revenue), 1);

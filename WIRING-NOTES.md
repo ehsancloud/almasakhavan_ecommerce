@@ -142,3 +142,66 @@ session for addresses + wishlist. Per-call statuses are in `setup.log`
 - Payment callback 302-redirects to /checkout/success?order=<code>&status=paid|failed|canceled (FRONTEND_URL env on backend); success page handles paid/failed/canceled + clears cart on paid.
 - Cart shipping now matches checkout default method/threshold; header auth revalidates on navigation/focus; badges Persian; titles single-brand; card prices labelled with weight; review count consistent; checkout sections renumbered; shipping eta deduped.
 - Admin/POS live stats derived from live data (no sample baselines in live mode), sample badge/notifications hidden live, order codes single #, POS link in admin sidebar, Jalali dates cleaned, POS parties list API-backed with derived stats. Seeded parties in DB remain data.
+
+## Deep-test fix pass fix2 (2026-12-20, frontend only, uncommitted)
+
+- **Auth shells (7):** `src/middleware.ts` (Node runtime) redirects unauthenticated
+  `/admin/*` + `/in-store/*` → `/admin/login?next=…` and `/account/*` → `/login?next=…`
+  (307). Real sessions are HttpOnly (live) / web storage (mock), so logins also set a
+  non-sensitive presence cookie (`aa_admin_session` / `aa_customer_session`, value `1`,
+  `src/lib/session-cookies.ts`); it carries no identity — API auth and client guards are
+  unchanged. Login pages are never gated; pre-existing sessions re-set the cookie on the
+  login pages' auto-redirect so there is no bounce loop.
+- **Order codes (9):** backend code `#10004` is canonicalized to `10004` in mappers,
+  routes and API calls (display adds `#`). Fixes admin order detail «سفارش یافت نشد»,
+  account «مشاهده» dead anchor, and account detail lookup. Unified customers live-sync
+  merges admin customers + POS parties by mobile (POS id preferred), so online-shared
+  customers resolve in POS profiles; loading state instead of not-found while syncing.
+- **Blog (10):** live article metadata/body/related are server-fetched from the API
+  (`src/lib/blog-live.ts`, bodyHtml parsed to sections); related posts/products never
+  fixture in live. Unknown live slug returns a real **404**: middleware checks slug
+  existence against the API because cacheComponents/PPR otherwise streams a 200 shell
+  before `notFound()`. Server fetch needs the Next server to reach
+  `NEXT_PUBLIC_API_BASE_URL`; on fetch error the client loader fallback engages.
+- **No sample flash (11):** live search, catalog, home sections, product detail/similar
+  and blog related show loading/empty instead of sample products/prices; sample data is
+  mock-only (catalog/home keep fixture only on hard fetch failure). Catalog count is the
+  real live count; zero-product categories (e.g. برنج دودی) are hidden from live category
+  lists and show an explicit empty message when opened directly. Rating/review count in
+  header and tab both come from API `rating`/`reviewCount`; live reviews list uses detail
+  `reviews[]`. Badges: `SPECIAL_DISCOUNT` → «تخفیف ویژه», no invented home badge.
+- **Admin data (12):** category product counts derived from the live product list when the
+  admin endpoint omits them. Admin customers merge real order customers by mobile and
+  recompute order count/spend from orders (cancelled/refunded excluded). Reports and
+  dashboard share the dashboard-summary source (30-day sales/orders/avg cart/new
+  customers) with paid-orders fallback; product revenue/best-sellers derive from real
+  order line items; sales chart is a flat zero series when live data is empty, never the
+  sample curve.
+- **POS (13):** cancelled invoices/purchases/payments map to `cancelled` and are excluded
+  from all live stats; receivable = unsettled remainder `total − paidAmount` (sales and
+  reports agree). Dashboard today KPIs derive from the same lists shown (no backend
+  override, no sample growth labels). Invoice edit prefills customer (name fallback +
+  derived sync when party list arrives) and preserves invoice status (no implicit
+  settlement flip). Kardex in live reads `/api/v1/admin/inventory/movements` only
+  (defensive mapping — authed shape not yet verified); sample movements are mock-only.
+  Inventory header shows «X محصول · Y واریانت». New role `pos_manager` = «مدیر حضوری»
+  end-to-end (labels, permissions, POS matrix, admins list/settings, landing `/in-store`).
+- **Polish (14):** `SafeImage` fallback (`/77.jpeg`) for banners/blog/promo/product/
+  uploader previews; root OG/Twitter image set. Phone/address/hours/email single-sourced
+  from `/api/v1/settings/site` in live (`src/lib/site-contact.ts`) across footer, contact,
+  wholesale, account support and track; placeholder phone (…0000) is flagged in general
+  settings — **a real number still needs to be entered in settings**. `/track` has
+  header/footer and `#10004` placeholder format. Footer dead links (`/guide`, `/shipping`,
+  `/returns`, `/faq`, `/support`, زعفران/چای) replaced with real pages/categories. SMS log
+  copy clarifies it shows local test SMS only (no backend SMS-log endpoint exists).
+  Admin login submit reads DOM values (autofill-safe) with autocomplete attrs. Storefront
+  header + account nav show «پنل مدیریت» for admin sessions (pos_manager → `/in-store`).
+- **Verification:** `npx tsc --noEmit`, `npm run lint`, `npm run build` (live env) exit 0.
+  Curl on a temporary instance of the new build (coordinator restarts :3000): unauth
+  `/admin`, `/in-store`, `/account` → 307 to login with `next`; `/admin/login`, `/login`,
+  `/track`, `/products`, known blog slug → 200 with correct article `<title>`; unknown
+  blog slug → 404; presence cookie → 200. No login/OTP attempts made.
+- **Honest remainder:** kardex movement shape mapped defensively without an authed sample;
+  product-detail fixture fallback retained after a failed live check (resilience tradeoff);
+  placeholder phone in site settings still needs the real number; authed browser flows
+  (admin/POS/account) need coordinator verification after restart.

@@ -57,6 +57,14 @@ export interface CatalogProduct {
   }[];
   /** Packaging/processing note shown in the features tab; defaults to rice-specific copy. */
   processingNote?: string;
+  /** Approved reviews from the API product-detail payload (live mode). */
+  liveReviews?: {
+    id: string;
+    authorName: string;
+    rating: number;
+    comment: string;
+    createdAt: string;
+  }[];
 }
 
 export const PRICE_MIN = 50000;

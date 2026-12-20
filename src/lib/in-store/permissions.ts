@@ -4,7 +4,7 @@ import type { AdminRole } from "@/lib/admin/types";
  * =====================================================================
  * CENTRAL RBAC & NAVIGATION CONFIG FOR `/in-store`
  * =====================================================================
- * Currently grants access strictly to `super_admin`. Structured as a role
+ * Grants access to `super_admin` and `pos_manager` (مدیر حضوری). Structured as a role
  * matrix so future in-store roles (e.g. cashier / accountant) can be added
  * in this single file without touching layouts or pages.
  */
@@ -42,12 +42,24 @@ const ALL_IN_STORE_ACTIONS: readonly InStoreAction[] = [
 ];
 
 /**
- * Role matrix for the in-store panel. Only `super_admin` has access for now.
+ * Role matrix for the in-store panel (`super_admin` + `pos_manager`).
  */
 export const IN_STORE_ROLE_PERMISSIONS: Partial<
   Record<AdminRole, Partial<Record<InStoreResource, readonly InStoreAction[]>>>
 > = {
   super_admin: {
+    dashboard: ["view"],
+    sales: ALL_IN_STORE_ACTIONS,
+    purchases: ALL_IN_STORE_ACTIONS,
+    inventory: ALL_IN_STORE_ACTIONS,
+    checks: ALL_IN_STORE_ACTIONS,
+    payments: ALL_IN_STORE_ACTIONS,
+    customers: ALL_IN_STORE_ACTIONS,
+    wholesale: ALL_IN_STORE_ACTIONS,
+    reports: ["view", "export"],
+    settings: ["view", "edit"],
+  },
+  pos_manager: {
     dashboard: ["view"],
     sales: ALL_IN_STORE_ACTIONS,
     purchases: ALL_IN_STORE_ACTIONS,

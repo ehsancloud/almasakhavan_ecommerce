@@ -1,4 +1,4 @@
-import Image from "next/image";
+import { SafeImage as Image } from "@/components/ui/safe-image";
 import Link from "next/link";
 import { ArrowLeftIcon, CalendarIcon } from "@/components/icons";
 import { Badge } from "@/components/ui/badge";

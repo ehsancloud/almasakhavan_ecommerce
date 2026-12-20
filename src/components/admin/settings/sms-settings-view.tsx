@@ -24,6 +24,7 @@ import { useToast } from "@/components/admin/ui/toast";
 import { Button } from "@/components/ui/button";
 import { formatAdminNumber, formatJalaliDateTime, toPersianDigits } from "@/lib/admin/format";
 import { toCanonicalMobile } from "@/lib/mobile";
+import { IS_LIVE_API } from "@/config/env";
 import {
   countSmsSegments,
   interpolateSmsText,
@@ -303,19 +304,27 @@ export function AdminSmsSettingsView() {
               <div className="flex items-start gap-2 text-xs leading-6 text-text-muted">
                 <InfoIcon className="mt-0.5 h-4 w-4 shrink-0 text-brand-primary" />
                 <p>
-                  ارسال واقعی پیامک و زمان‌بندی خودکار در فاز بک‌اند انجام می‌شود. در
-                  این نسخه همه‌ی پیامک‌ها از طریق رابط <code className="font-mono text-brand-dark">SmsProvider</code>{" "}
-                  در لاگ آزمایشی ذخیره می‌شوند.
+                  {IS_LIVE_API
+                    ? "ارسال واقعی پیامک روی سرور انجام می‌شود؛ لاگ زیر فقط پیامک‌های آزمایشی همین مرورگر است و ارسال‌های سرور (کد تأیید و اطلاع‌رسانی‌ها) اینجا نمایش داده نمی‌شوند."
+                    : "در حالت نمایشی همه‌ی پیامک‌ها از طریق رابط SmsProvider در لاگ آزمایشی همین مرورگر ذخیره می‌شوند."}
                 </p>
               </div>
             </AdminFormSection>
 
             <AdminFormSection
-              title="آخرین پیامک‌های آزمایشی"
-              subtitle={`${formatAdminNumber(logs.length)} رکورد ثبت‌شده`}
+              title="لاگ محلی پیامک‌های آزمایشی"
+              subtitle={
+                IS_LIVE_API
+                  ? `${formatAdminNumber(logs.length)} رکورد محلی — ارسال‌های سرور در این لاگ نیستند`
+                  : `${formatAdminNumber(logs.length)} رکورد ثبت‌شده`
+              }
             >
               {logs.length === 0 ? (
-                <p className="text-xs text-text-muted">هنوز پیامکی ثبت نشده است.</p>
+                <p className="text-xs leading-6 text-text-muted">
+                  {IS_LIVE_API
+                    ? "در این مرورگر پیامک آزمایشی ثبت نشده است. خالی بودن این لاگ به معنی ارسال نشدن پیامک‌های واقعی سرور نیست."
+                    : "هنوز پیامکی ثبت نشده است."}
+                </p>
               ) : (
                 <ul className="flex flex-col gap-2.5">
                   {logs.slice(0, 5).map((entry) => (

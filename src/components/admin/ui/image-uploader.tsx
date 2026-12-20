@@ -1,6 +1,6 @@
 "use client";
 
-import Image from "next/image";
+import { SafeImage as Image } from "@/components/ui/safe-image";
 import { useRef, useState, type ChangeEvent } from "react";
 import { ImageIcon, PlusIcon, TrashIcon } from "@/components/icons";
 import { useToast } from "@/components/admin/ui/toast";
