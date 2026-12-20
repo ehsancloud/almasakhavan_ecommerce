@@ -8,6 +8,7 @@ import {
   BLOG_CATEGORIES,
   BLOG_POSTS,
   type BlogCategorySlug,
+  type BlogPost,
 } from "@/data/blog";
 import { cn } from "@/lib/cn";
 import { toPersianDigits } from "@/lib/format";
@@ -15,6 +16,8 @@ import { IS_LIVE_API } from "@/config/env";
 import { fireLive, liveSubmitNewsletter } from "@/lib/live-mutations";
 
 export interface BlogSidebarProps {
+  /** Posts used for category counts; defaults to mock fixtures. */
+  posts?: BlogPost[];
   selectedCategory: BlogCategorySlug | null;
   onSelectCategory: (category: BlogCategorySlug | null) => void;
   className?: string;
@@ -64,6 +67,7 @@ function NewsletterIllustration() {
  * Blog sidebar containing category navigation, newsletter form, and featured cooking guide card.
  */
 export function BlogSidebar({
+  posts = BLOG_POSTS,
   selectedCategory,
   onSelectCategory,
   className,
@@ -93,7 +97,7 @@ export function BlogSidebar({
         <nav aria-label="دسته‌بندی مقالات وبلاگ" className="mt-3 flex flex-col gap-1.5">
           {BLOG_CATEGORIES.map((category) => {
             const isActive = selectedCategory === category.slug;
-            const postCount = BLOG_POSTS.filter(
+            const postCount = posts.filter(
               (post) => post.category === category.slug,
             ).length;
 
@@ -169,7 +173,7 @@ export function BlogSidebar({
 
       {/* Featured Article Card */}
       <Link
-        href="/blog/party-rice-cooking-tricks"
+        href={IS_LIVE_API ? (posts[0] ? `/blog/${posts[0].slug}` : "/blog") : "/blog/party-rice-cooking-tricks"}
         className="group relative block aspect-[4/3.6] overflow-hidden rounded-[24px] bg-brand-dark shadow-card"
       >
         <Image

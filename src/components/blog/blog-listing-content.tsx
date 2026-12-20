@@ -44,7 +44,11 @@ function isValidBlogCategory(value: string | null): value is BlogCategorySlug {
 /**
  * Responsive blog listing with top banner, sorting, category filtering, search, and pagination.
  */
-export function BlogListingContent() {
+export function BlogListingContent({
+  initialPosts,
+}: {
+  initialPosts?: BlogPost[];
+}) {
   const searchParams = useSearchParams();
   const paramsKey = searchParams.toString();
 
@@ -53,6 +57,7 @@ export function BlogListingContent() {
       key={paramsKey}
       initialCategory={searchParams.get("category")}
       initialQuery={searchParams.get("q") ?? ""}
+      initialPosts={initialPosts}
     />
   );
 }
@@ -60,9 +65,11 @@ export function BlogListingContent() {
 function BlogListingInner({
   initialCategory,
   initialQuery,
+  initialPosts,
 }: {
   initialCategory: string | null;
   initialQuery: string;
+  initialPosts?: BlogPost[];
 }) {
   const { totalCount } = useCart();
   const [selectedCategory, setSelectedCategory] =
@@ -72,20 +79,27 @@ function BlogListingInner({
   const [sortBy, setSortBy] = useState<BlogSortOption>("newest");
   const [searchQuery, setSearchQuery] = useState(initialQuery);
   const [currentPage, setCurrentPage] = useState(1);
-  const [livePosts, setLivePosts] = useState<BlogPost[] | null>(null);
+  const [livePosts, setLivePosts] = useState<BlogPost[] | null>(
+    IS_LIVE_API ? (initialPosts ?? []) : null,
+  );
   useEffect(() => {
     if (!IS_LIVE_API) return;
     let cancelled = false;
     fetchLiveBlogPosts()
       .then((posts) => {
-        if (!cancelled && posts.length > 0) setLivePosts(posts);
+        if (!cancelled) setLivePosts(posts);
       })
       .catch(() => {});
     return () => {
       cancelled = true;
     };
   }, []);
-  const sourcePosts = livePosts ?? BLOG_POSTS;
+  // Live mode never falls back to sample fixtures (SSR or client);
+  // mock mode keeps them.
+  const sourcePosts = useMemo(
+    () => (IS_LIVE_API ? (livePosts ?? []) : BLOG_POSTS),
+    [livePosts],
+  );
   const listAnchorRef = useRef<HTMLDivElement | null>(null);
 
   const filteredPosts = useMemo(() => {
@@ -373,6 +387,7 @@ function BlogListingInner({
 
           {/* Left Sidebar */}
           <BlogSidebar
+            posts={sourcePosts}
             selectedCategory={selectedCategory}
             onSelectCategory={handleSelectCategory}
             className="lg:sticky lg:top-24"

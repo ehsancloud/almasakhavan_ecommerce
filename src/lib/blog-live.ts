@@ -155,6 +155,29 @@ export function mapBackendPublicBlogPost(raw: Json): BlogPost {
   };
 }
 
+/**
+ * Server-side live blog list for the listing page + sitemap. Returns null
+ * on backend/network failure so callers render empty (never sample posts)
+ * in live mode.
+ */
+export async function fetchLiveBlogPostsServer(): Promise<BlogPost[] | null> {
+  if (!ENV.apiBaseUrl) return null;
+  try {
+    const res = await fetch(`${ENV.apiBaseUrl}/api/v1/blog?limit=100`, {
+      cache: "no-store",
+    });
+    if (!res.ok) return null;
+    const payload = (await res.json()) as Json;
+    const rows = Array.isArray(payload.data) ? (payload.data as Json[]) : null;
+    if (!rows) return null;
+    return rows
+      .filter((row) => str(row.title) && str(row.slug, str(row.id)))
+      .map(mapBackendPublicBlogPost);
+  } catch {
+    return null;
+  }
+}
+
 export type LiveBlogFetchResult =
   | { status: "ok"; post: BlogPost; related: BlogPost[] }
   | { status: "not-found" }
