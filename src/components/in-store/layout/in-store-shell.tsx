@@ -65,9 +65,9 @@ export function InStoreShell({ children }: InStoreShellProps) {
     };
   }, [drawerOpen, closeDrawer]);
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
     closeDrawer();
-    logoutAdmin();
+    await logoutAdmin();
     window.location.replace("/admin/login");
   };
 

@@ -22,6 +22,7 @@ import {
   OTP_TTL_SECONDS,
   isPlaceholderProfileName,
   registerAccount,
+  revalidateLiveSession,
   requestOtp,
   useAuth,
   useUnifiedSessionCheck,
@@ -31,6 +32,7 @@ import {
 import { isValidMobile, normalizeMobile } from "@/lib/mobile";
 import { toPersianDigits } from "@/lib/format";
 import { cn } from "@/lib/cn";
+import { IS_LIVE_API } from "@/config/env";
 import {
   CUSTOMER_SESSION_COOKIE,
   setSessionPresenceCookie,
@@ -59,6 +61,22 @@ export function AuthFlow({ mode }: AuthFlowProps) {
   const searchParams = useSearchParams();
   const nextPath = safeNextPath(searchParams.get("next"));
   const { user, ready } = useAuth();
+  // A cached local profile alone must never auto-redirect to the
+  // account: after logout a stale profile/cookie could resurrect the
+  // session with no OTP. Verify against the backend first (live mode);
+  // a dead session clears the cache and the form below stays.
+  const [serverVerifiedUserId, setServerVerifiedUserId] = useState<
+    string | null
+  >(null);
+  useEffect(() => {
+    let cancelled = false;
+    void revalidateLiveSession({ force: true }).then((verified) => {
+      if (!cancelled) setServerVerifiedUserId(verified?.id ?? null);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
   // Already logged in via /admin? Sync the shared backend session; the
   // effect below then redirects to `next` with no second OTP.
   const sessionCheckPending = useUnifiedSessionCheck(ready && !user);
@@ -96,12 +114,13 @@ export function AuthFlow({ mode }: AuthFlowProps) {
 
   useEffect(() => {
     if (!ready || !user || step !== "mobile") return;
+    if (IS_LIVE_API && serverVerifiedUserId !== user.id) return;
     if (isPlaceholderProfileName(user.fullName)) return;
     // Session predates the middleware presence cookie: set it first or
     // middleware would bounce straight back to /login.
     setSessionPresenceCookie(CUSTOMER_SESSION_COOKIE);
     router.replace(nextPath);
-  }, [ready, user, step, router, nextPath]);
+  }, [ready, user, step, router, nextPath, serverVerifiedUserId]);
 
   // Resend cooldown ticks alongside the code expiry.
   useEffect(() => {

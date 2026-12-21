@@ -89,10 +89,10 @@ export function AccountShell({
     };
   }, [isDrawerOpen, closeDrawer]);
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
     setIsLoggingOut(true);
     closeDrawer();
-    logout();
+    await logout();
     window.location.replace("/");
   };
 

@@ -17,7 +17,11 @@ import {
   setSessionPresenceCookie,
 } from "@/lib/session-cookies";
 import { apiRequest } from "@/api/client";
-import { clearCustomerLocalSession } from "@/lib/session-clear";
+import {
+  beginUnifiedLogout,
+  clearCustomerLocalSession,
+  endUnifiedLogout,
+} from "@/lib/session-clear";
 import {
   mapBackendAdminRole,
   syncUnifiedLocalSession,
@@ -444,7 +448,12 @@ export async function verifyAdminLoginOtp(rawCode: string): Promise<AdminUser> {
           };
       const syncedRole = syncUnifiedLocalSession(
         { ...identity, email: identity.email ?? session.email },
-        { username: challenge.username, rememberMe: challenge.rememberMe, startedAt },
+        {
+          username: challenge.username,
+          rememberMe: challenge.rememberMe,
+          startedAt,
+          explicitLogin: true,
+        },
       );
       if (!syncedRole) {
         // Unrecognized backend role key: keep the panel session this
@@ -598,20 +607,29 @@ export function cancelAdminPendingOtp() {
 }
 
 /** Ends the current admin session and clears any pending OTP challenge. */
-export function logoutAdmin() {
+export async function logoutAdmin(): Promise<void> {
   // Unified logout: leaving the admin/POS panel also ends the storefront
-  // customer session (shared backend cookies + separate local records).
-  clearCustomerLocalSession();
-  clearSession();
-  if (IS_LIVE_API) {
-    // One unified logout: shared cookies + refresh-family revocation ends
-    // both the admin/POS and storefront sessions.
-    void apiRequest("/api/v1/auth/logout", {
-      method: "POST",
-      body: {},
-    }).catch(() => {
-      // Local session already cleared.
-    });
+  // customer session. Await the server logout before the caller
+  // hard-navigates, or navigation aborts it and the still-valid session
+  // cookie silently resurrects both sides on the next login click.
+  beginUnifiedLogout();
+  const clearLocal = () => {
+    clearCustomerLocalSession();
+    clearSession();
+  };
+  clearLocal();
+  try {
+    if (IS_LIVE_API) {
+      await Promise.race([
+        apiRequest("/api/v1/auth/logout", { method: "POST", body: {} }),
+        new Promise((resolve) => window.setTimeout(resolve, 4000)),
+      ]).catch(() => {
+        // Tombstone still blocks local resurrection if this failed.
+      });
+    }
+  } finally {
+    clearLocal();
+    endUnifiedLogout();
   }
 }
 
