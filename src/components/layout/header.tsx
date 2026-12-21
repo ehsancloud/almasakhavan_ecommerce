@@ -82,7 +82,8 @@ export function Header({
   const pathname = usePathname();
   // Signed-in customers get the account link on every page (cart, checkout,
   // blog, …), not only where a caller remembered to pass accountHref.
-  const effectiveAccountHref = accountHref ?? (user ? "/account" : undefined);
+  const effectiveAccountHref =
+    accountHref ?? (user || adminUser ? "/account" : undefined);
 
   // Keep the cached session honest across navigation and tab refocus.
   useEffect(() => {

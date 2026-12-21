@@ -8,6 +8,7 @@ import { ToastProvider } from "@/components/admin/ui/toast";
 import { InStoreRouteGuard } from "@/components/in-store/in-store-route-guard";
 import { InStoreSidebar } from "@/components/in-store/layout/in-store-sidebar";
 import { logoutAdmin, useAdminAuth } from "@/lib/admin/auth";
+import { revalidateLiveSession, useUnifiedSessionCheck } from "@/lib/auth";
 
 export interface InStoreShellProps {
   children: ReactNode;
@@ -33,11 +34,19 @@ export function InStoreShell({ children }: InStoreShellProps) {
 
   const closeDrawer = useCallback(() => setDrawerOpen(false), []);
 
+  const sessionCheckPending = useUnifiedSessionCheck(ready && !user);
+
+  // Keep the shared session truth fresh while in the panel (role changes,
+  // backend logout/expiry clear both sides); throttled inside.
   useEffect(() => {
-    if (ready && !user) {
+    void revalidateLiveSession();
+  }, [pathname]);
+
+  useEffect(() => {
+    if (ready && !user && !sessionCheckPending) {
       router.replace(`/admin/login?next=${encodeURIComponent(pathname)}`);
     }
-  }, [ready, user, router, pathname]);
+  }, [ready, user, sessionCheckPending, router, pathname]);
 
   useEffect(() => {
     if (!drawerOpen) return;
@@ -59,7 +68,7 @@ export function InStoreShell({ children }: InStoreShellProps) {
   const handleLogout = () => {
     closeDrawer();
     logoutAdmin();
-    router.replace("/admin/login");
+    window.location.replace("/admin/login");
   };
 
   if (!ready || !user) {

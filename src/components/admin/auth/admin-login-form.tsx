@@ -3,7 +3,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useState, useSyncExternalStore, type FormEvent } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import {
   AlertTriangleIcon,
   ArrowLeftIcon,
@@ -46,6 +46,7 @@ import {
   setSessionPresenceCookie,
 } from "@/lib/session-cookies";
 import type { AdminRole } from "@/lib/admin/types";
+import { useUnifiedSessionCheck } from "@/lib/auth";
 
 function resolveAllowedDestination(role: AdminRole, nextPath: string | null) {
   if (!nextPath) return getFirstAllowedRoute(role);
@@ -65,6 +66,10 @@ export function AdminLoginForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { user, ready } = useAdminAuth();
+  // Already logged in on the storefront as an admin? The shared backend
+  // session syncs in here and the effect below redirects — no second OTP.
+  // Plain customers sync as non-admin and simply see the form.
+  const sessionCheckPending = useUnifiedSessionCheck(ready && !user);
 
   const rememberedUsername = useSyncExternalStore(
     NOOP_SUBSCRIBE,
@@ -80,17 +85,35 @@ export function AdminLoginForm() {
   const [otpIssuedAt, setOtpIssuedAt] = useState(0);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const redirectedRef = useRef(false);
 
   const expiryRemaining = useCountdown(ADMIN_OTP_TTL_SECONDS, otpIssuedAt);
   const nextParam = sanitizeAdminNextPath(searchParams.get("next"));
 
+  // Router cache can restore this form with a previous pending-OTP step
+  // (incl. entered digits) after logout. Always start at credentials.
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- one-time stale-state reset on mount
+    setPending(null);
+    setOtpCode("");
+    setPassword("");
+    setError(null);
+    cancelAdminPendingOtp();
+  }, []);
+
   useEffect(() => {
     if (!ready || !user) return;
+    // OTP verify in flight: handleVerifyOtp hard-navigates on success.
+    // Redirecting here too would double-navigate (router.replace +
+    // window.location.replace) and remount the destination.
+    if (pending) return;
+    if (redirectedRef.current) return;
+    redirectedRef.current = true;
     // Session predates the middleware presence cookie: set it before
     // redirecting or middleware would bounce straight back here.
     setSessionPresenceCookie(ADMIN_SESSION_COOKIE);
     router.replace(resolveAllowedDestination(user.role, nextParam));
-  }, [ready, user, nextParam, router]);
+  }, [ready, user, pending, nextParam, router]);
 
   const handleCredentialsSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -139,7 +162,12 @@ export function AdminLoginForm() {
     setIsSubmitting(true);
     try {
       const signedIn = await verifyAdminLoginOtp(candidate);
-      router.replace(resolveAllowedDestination(signedIn.role, nextParam));
+      setOtpIssuedAt(0); // stop 250ms countdown re-renders before nav
+      // Hard navigation: avoids stale router-cache/chunk state after
+      // rebuilds and any login<->guard redirect ping-pong.
+      window.location.replace(
+        resolveAllowedDestination(signedIn.role, nextParam),
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : "کد تأیید نامعتبر است.");
       setOtpCode("");
@@ -170,6 +198,14 @@ export function AdminLoginForm() {
     setOtpCode("");
     setError(null);
   };
+
+  if (ready && !user && sessionCheckPending) {
+    return (
+      <div className="flex min-h-dvh items-center justify-center bg-background px-4" aria-live="polite">
+        <span className="h-7 w-7 animate-spin rounded-full border-2 border-brand-primary/25 border-t-brand-primary" />
+      </div>
+    );
+  }
 
   return (
     <div className="relative flex min-h-dvh items-center justify-center overflow-hidden bg-gradient-to-br from-surface-light via-background to-brand-light/60 px-4 py-10">

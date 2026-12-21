@@ -5,6 +5,7 @@ import { useEffect, type ReactNode } from "react";
 import { AdminShellSkeleton } from "@/components/admin/ui/skeletons";
 import { AdminForbiddenState } from "@/components/admin/ui/states";
 import { useAdminAuth } from "@/lib/admin/auth";
+import { useUnifiedSessionCheck } from "@/lib/auth";
 import { canAccessInStorePath } from "@/lib/in-store/permissions";
 
 /**
@@ -16,12 +17,13 @@ export function InStoreRouteGuard({ children }: { children: ReactNode }) {
   const router = useRouter();
   const pathname = usePathname() || "/in-store";
   const { user, ready } = useAdminAuth();
+  const sessionCheckPending = useUnifiedSessionCheck(ready && !user);
 
   useEffect(() => {
-    if (ready && !user) {
+    if (ready && !user && !sessionCheckPending) {
       router.replace(`/admin/login?next=${encodeURIComponent(pathname)}`);
     }
-  }, [ready, user, router, pathname]);
+  }, [ready, user, sessionCheckPending, router, pathname]);
 
   if (!ready || !user) {
     return <AdminShellSkeleton />;

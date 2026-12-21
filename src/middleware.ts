@@ -62,10 +62,16 @@ export async function middleware(request: NextRequest) {
 
   if (!isAdminArea && !isAccountArea) return NextResponse.next();
 
-  const cookieName = isAdminArea
-    ? ADMIN_SESSION_COOKIE
-    : CUSTOMER_SESSION_COOKIE;
-  if (request.cookies.get(cookieName)?.value === "1") {
+  // Unified session: login on either side sets both presence cookies, and
+  // pre-unification sessions may carry only one — either hint lets the
+  // shell render so the client guard can sync from the backend session
+  // truth instead of demanding a second OTP. Presence is not
+  // authorization: guards + backend RBAC still decide (plain customers
+  // are bounced from panels, anonymous API calls stay 401/403).
+  if (
+    request.cookies.get(ADMIN_SESSION_COOKIE)?.value === "1" ||
+    request.cookies.get(CUSTOMER_SESSION_COOKIE)?.value === "1"
+  ) {
     return NextResponse.next();
   }
 
