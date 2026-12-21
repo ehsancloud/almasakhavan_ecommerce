@@ -14,6 +14,7 @@ import { STORAGE_KEYS } from "@/lib/config/storage-keys";
 import { resolveStatus } from "@/lib/admin/status";
 import { IS_LIVE_API } from "@/config/env";
 import { fetchLiveAdminOrders } from "@/lib/live-api";
+import { isTestRecord } from "@/lib/customers/customer-counts";
 import {
   fireLive,
   liveEditOrder,
@@ -649,7 +650,11 @@ export function useAdminOrders(): { orders: AdminOrder[]; ready: boolean } {
     const parsed = JSON.parse(raw) as AdminOrder[];
     return {
       orders: Array.isArray(parsed)
-        ? parsed
+        ? // Live dashboard/reports/recent-orders: test-customer orders
+          // (DEEPTEST) never show, incl. stale localStorage pre-resync.
+          IS_LIVE_API
+          ? parsed.filter((order) => !isTestRecord(order.customerName))
+          : parsed
         : IS_LIVE_API
           ? []
           : INITIAL_ADMIN_ORDERS,

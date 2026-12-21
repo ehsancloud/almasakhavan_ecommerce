@@ -14,7 +14,7 @@ import { Header } from "@/components/layout/header";
 import { Breadcrumb } from "@/components/ui/breadcrumb";
 import { Button } from "@/components/ui/button";
 import { useCart } from "@/context/cart-context";
-import { logout, useAuth } from "@/lib/auth";
+import { logout, useAuth, useUnifiedSessionCheck } from "@/lib/auth";
 import { toPersianDigits } from "@/lib/format";
 
 export interface AccountShellProps {
@@ -42,11 +42,15 @@ export function AccountShell({
   const [isLoggingOut, setIsLoggingOut] = useState(false);
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
 
+  // Admin/POS login may already hold the shared backend session: sync
+  // before bouncing to the storefront login (no second OTP).
+  const sessionCheckPending = useUnifiedSessionCheck(ready && !user);
+
   useEffect(() => {
-    if (ready && !user) {
+    if (ready && !user && !sessionCheckPending) {
       router.replace(`/login?next=${encodeURIComponent(pathname || "/account")}`);
     }
-  }, [ready, user, router, pathname]);
+  }, [ready, user, sessionCheckPending, router, pathname]);
 
   // Close the mobile drawer whenever the route changes (adjust state during render).
   const [drawerPath, setDrawerPath] = useState(pathname);
@@ -79,7 +83,7 @@ export function AccountShell({
     setIsLoggingOut(true);
     closeDrawer();
     logout();
-    router.replace("/");
+    window.location.replace("/");
   };
 
   if (!ready || !user) {

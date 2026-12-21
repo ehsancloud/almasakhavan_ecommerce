@@ -15,6 +15,22 @@ export interface ApiClientHooks {
 
 const hooks: ApiClientHooks = {};
 
+// Single-flight rotating refresh: dashboard mount fires ~10 API calls;
+// if the access cookie expired, every 401 used to POST /auth/refresh
+// independently (measured 11-29 refreshes, rotating-token races, tab
+// freeze on admin login). All concurrent 401s now share one refresh.
+let refreshInFlight: Promise<unknown> | null = null;
+function refreshSessionOnce(): Promise<unknown> {
+  refreshInFlight ??= apiRequest("/api/v1/auth/refresh", {
+    method: "POST",
+    body: {},
+    _retriedAfterRefresh: true,
+  }).finally(() => {
+    refreshInFlight = null;
+  });
+  return refreshInFlight;
+}
+
 /** Registers auth/router interceptors (`401` → login, `403` → forbidden page). */
 export function registerApiClientHooks(next: ApiClientHooks): void {
   hooks.onUnauthorized = next.onUnauthorized;
@@ -133,11 +149,7 @@ export async function apiRequest<TResponse, TBody = unknown>(
         !path.includes("/auth/")
       ) {
         try {
-          await apiRequest("/api/v1/auth/refresh", {
-            method: "POST",
-            body: {},
-            _retriedAfterRefresh: true,
-          });
+          await refreshSessionOnce();
           return apiRequest<TResponse, TBody>(path, {
             ...options,
             _retriedAfterRefresh: true,

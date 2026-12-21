@@ -1,6 +1,6 @@
 "use client";
 
-import { useSyncExternalStore } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { toCanonicalMobile } from "@/lib/mobile";
 import { toEnglishDigits } from "@/lib/format";
 import {
@@ -10,11 +10,15 @@ import {
 } from "@/lib/sms/provider";
 import { IS_LIVE_API } from "@/config/env";
 import {
+  ADMIN_SESSION_COOKIE,
   CUSTOMER_SESSION_COOKIE,
   clearSessionPresenceCookie,
+  hasSessionPresenceCookie,
   setSessionPresenceCookie,
 } from "@/lib/session-cookies";
+import { syncUnifiedLocalSession } from "@/lib/session-sync";
 import { apiRequest } from "@/api/client";
+import { clearAdminLocalSession } from "@/lib/session-clear";
 import { ApiError } from "@/api/errors";
 
 /**
@@ -192,13 +196,18 @@ interface LiveAuthResponse {
 
 function cacheLiveProfile(user: AuthUser | null) {
   if (user) {
-    writeJson(LIVE_PROFILE_KEY, user);
-    setSessionPresenceCookie(CUSTOMER_SESSION_COOKIE);
+    // Unified session: mirror the backend identity into BOTH local records
+    // (storefront profile + admin session for admin identities, stale admin
+    // record cleared for plain customers) so neither side asks for a
+    // second OTP.
+    syncUnifiedLocalSession(user);
   } else {
     removeKey(LIVE_PROFILE_KEY);
     clearSessionPresenceCookie(CUSTOMER_SESSION_COOKIE);
+    // Session gone on the backend => both sides out.
+    clearAdminLocalSession();
+    emitAuthChange();
   }
-  emitAuthChange();
 }
 
 function readLiveProfile(): AuthUser | null {
@@ -236,41 +245,100 @@ function mapLiveAuthError(err: unknown): AuthError {
 }
 
 let lastSessionRevalidateAt = 0;
-let sessionRevalidateInFlight: Promise<void> | null = null;
+let sessionRevalidateInFlight: Promise<AuthUser | null> | null = null;
 
 /**
- * Revalidates the live session against the backend and refreshes (or
- * clears) the cached profile, so the header does not keep showing
- * ورود/ثبت‌نام after login — or a stale account after the session ends.
- * Throttled; transient/network errors keep the cached profile.
+ * Revalidates the unified live session against the backend shared truth
+ * (`GET /auth/session`, falling back to `/me` on older backends) and syncs
+ * BOTH local records from it: an admin who logged in on either side is
+ * logged in on the other with no second OTP, and a dead backend session
+ * clears both sides. Throttled unless `force` (guards / login pages);
+ * transient/network errors keep the cached profile. Returns the current
+ * identity, or null when there is definitively no session.
  */
-export function revalidateLiveSession(): Promise<void> {
-  if (!IS_LIVE_API || typeof window === "undefined") return Promise.resolve();
+export function revalidateLiveSession(
+  opts: { force?: boolean } = {},
+): Promise<AuthUser | null> {
+  if (!IS_LIVE_API || typeof window === "undefined")
+    return Promise.resolve(null);
   if (sessionRevalidateInFlight) return sessionRevalidateInFlight;
-  if (Date.now() - lastSessionRevalidateAt < 10_000) return Promise.resolve();
+  if (!opts.force) {
+    if (Date.now() - lastSessionRevalidateAt < 10_000)
+      return Promise.resolve(readLiveProfile());
+    // No local hint of a session at all: skip the guaranteed-401 call on
+    // anonymous browsing. Guards/login pages force the check regardless.
+    if (
+      !readLiveProfile() &&
+      !hasSessionPresenceCookie(CUSTOMER_SESSION_COOKIE) &&
+      !hasSessionPresenceCookie(ADMIN_SESSION_COOKIE)
+    )
+      return Promise.resolve(null);
+  }
   lastSessionRevalidateAt = Date.now();
-  sessionRevalidateInFlight = (async () => {
+  sessionRevalidateInFlight = (async (): Promise<AuthUser | null> => {
     try {
-      const res = await apiRequest<
-        LiveAuthResponse | LiveAuthResponse["user"]
-      >("/api/v1/me");
-      const raw =
-        res && typeof res === "object" && "user" in res
-          ? (res as LiveAuthResponse).user
-          : (res as LiveAuthResponse["user"]);
-      if (raw?.id) {
-        cacheLiveProfile(toAuthUser(raw, readLiveProfile()));
+      let raw: LiveAuthResponse["user"] | undefined;
+      try {
+        const res = await apiRequest<{ user: LiveAuthResponse["user"] }>(
+          "/api/v1/auth/session",
+        );
+        raw = res?.user;
+      } catch (err) {
+        if (!(err instanceof ApiError && err.status === 404)) throw err;
+        const res = await apiRequest<
+          LiveAuthResponse | LiveAuthResponse["user"]
+        >("/api/v1/me");
+        raw =
+          res && typeof res === "object" && "user" in res
+            ? (res as LiveAuthResponse).user
+            : (res as LiveAuthResponse["user"]);
       }
+      if (raw?.id) {
+        const user = toAuthUser(raw, readLiveProfile());
+        cacheLiveProfile(user);
+        return user;
+      }
+      return readLiveProfile();
     } catch (err) {
       if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
         cacheLiveProfile(null);
+        return null;
       }
-      // Other failures (offline, 404, 5xx): keep the cached profile.
+      // Other failures (offline, 5xx): keep the cached profile.
+      return readLiveProfile();
     } finally {
       sessionRevalidateInFlight = null;
     }
   })();
   return sessionRevalidateInFlight;
+}
+
+/**
+ * Guard helper: while `needsCheck` (ready but no local user), force one
+ * backend session sync before the caller redirects to a login page — the
+ * shared backend cookie may already hold a session from the other side.
+ * Returns true while that check is pending (render skeleton, don't
+ * redirect yet). Mock mode never checks (separate demo identities).
+ */
+export function useUnifiedSessionCheck(needsCheck: boolean): boolean {
+  const [checkState, setCheckState] = useState({ needsCheck, checking: true });
+  // Reset to "checking" whenever the need flips (adjust state during
+  // render, same pattern as the shells) so a redirect effect in the same
+  // commit cannot fire before the backend sync has run.
+  if (checkState.needsCheck !== needsCheck) {
+    setCheckState({ needsCheck, checking: true });
+  }
+  useEffect(() => {
+    if (!needsCheck || !IS_LIVE_API) return;
+    let cancelled = false;
+    void revalidateLiveSession({ force: true }).finally(() => {
+      if (!cancelled) setCheckState({ needsCheck: true, checking: false });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [needsCheck]);
+  return IS_LIVE_API && needsCheck && checkState.checking;
 }
 
 /* ------------------------------------------------------------------ */
@@ -580,11 +648,16 @@ function startSession(userId: string) {
 }
 
 export function logout() {
+  // Unified logout: leaving the storefront account also ends any admin
+  // panel session (shared backend cookies + separate local records).
+  clearAdminLocalSession();
   removeKey(SESSION_KEY);
   clearSessionPresenceCookie(CUSTOMER_SESSION_COOKIE);
   if (IS_LIVE_API) {
     cacheLiveProfile(null);
-    void apiRequest("/api/v1/auth/customer/logout", {
+    // One unified logout: shared cookies + refresh-family revocation ends
+    // both the storefront and admin/POS sessions.
+    void apiRequest("/api/v1/auth/logout", {
       method: "POST",
       body: {},
     }).catch(() => {
@@ -686,11 +759,14 @@ export interface AuthState {
 /** Reactive auth state backed by localStorage; safe for SSR (returns `ready: false`). */
 export function useAuth(): AuthState {
   const raw = useSyncExternalStore(subscribeAuth, getAuthSnapshot, getServerAuthSnapshot);
-  if (raw === "undefined") return { user: null, ready: false };
-  if (raw === "") return { user: null, ready: true };
-  try {
-    return { user: JSON.parse(raw) as AuthUser, ready: true };
-  } catch {
-    return { user: null, ready: true };
-  }
+  // Stable user identity (see useAdminAuth): fresh objects refire effects.
+  return useMemo<AuthState>(() => {
+    if (raw === "undefined") return { user: null, ready: false };
+    if (raw === "") return { user: null, ready: true };
+    try {
+      return { user: JSON.parse(raw) as AuthUser, ready: true };
+    } catch {
+      return { user: null, ready: true };
+    }
+  }, [raw]);
 }

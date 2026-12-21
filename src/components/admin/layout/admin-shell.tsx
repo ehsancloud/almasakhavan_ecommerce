@@ -8,6 +8,7 @@ import { AdminRouteGuard } from "@/components/admin/route-guard";
 import { AdminShellSkeleton } from "@/components/admin/ui/skeletons";
 import { ToastProvider } from "@/components/admin/ui/toast";
 import { logoutAdmin, useAdminAuth } from "@/lib/admin/auth";
+import { revalidateLiveSession, useUnifiedSessionCheck } from "@/lib/auth";
 
 export interface AdminShellProps {
   children: ReactNode;
@@ -34,11 +35,19 @@ export function AdminShell({ children }: AdminShellProps) {
 
   const closeDrawer = useCallback(() => setDrawerOpen(false), []);
 
+  const sessionCheckPending = useUnifiedSessionCheck(ready && !user);
+
+  // Keep the shared session truth fresh while in the panel (role changes,
+  // backend logout/expiry clear both sides); throttled inside.
   useEffect(() => {
-    if (ready && !user) {
+    void revalidateLiveSession();
+  }, [pathname]);
+
+  useEffect(() => {
+    if (ready && !user && !sessionCheckPending) {
       router.replace(`/admin/login?next=${encodeURIComponent(pathname)}`);
     }
-  }, [ready, user, router, pathname]);
+  }, [ready, user, sessionCheckPending, router, pathname]);
 
   useEffect(() => {
     if (!drawerOpen) return;
@@ -60,7 +69,10 @@ export function AdminShell({ children }: AdminShellProps) {
   const handleLogout = () => {
     closeDrawer();
     logoutAdmin();
-    router.replace("/admin/login");
+    // Hard navigation so the login form cannot be restored from router
+    // cache with the previous OTP step/digits, and the guard effect
+    // cannot race this redirect.
+    window.location.replace("/admin/login");
   };
 
   if (!ready || !user) {

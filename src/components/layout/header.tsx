@@ -12,7 +12,9 @@ import {
   UserIcon,
 } from "@/components/icons";
 import { SearchBox } from "@/components/search/search-box";
-import { PRODUCT_CATEGORIES } from "@/data/home";
+import { PRODUCT_CATEGORIES, type CategoryItem } from "@/data/home";
+import { IS_LIVE_API } from "@/config/env";
+import { fetchLiveCategories } from "@/lib/live-api";
 import { cn } from "@/lib/cn";
 import { toPersianDigits } from "@/lib/format";
 import {
@@ -80,7 +82,8 @@ export function Header({
   const pathname = usePathname();
   // Signed-in customers get the account link on every page (cart, checkout,
   // blog, …), not only where a caller remembered to pass accountHref.
-  const effectiveAccountHref = accountHref ?? (user ? "/account" : undefined);
+  const effectiveAccountHref =
+    accountHref ?? (user || adminUser ? "/account" : undefined);
 
   // Keep the cached session honest across navigation and tab refocus.
   useEffect(() => {
@@ -100,6 +103,20 @@ export function Header({
   }, []);
 
   const [activePanel, setActivePanel] = useState<ActivePanel>("none");
+  // Live mode: header categories come from the backend (same source as
+  // admin), not the static fixture list (which added زعفران/چای/دودی).
+  // Start empty in live to avoid a sample flash; mock keeps fixtures.
+  const [categories, setCategories] = useState<CategoryItem[]>(
+    IS_LIVE_API ? [] : PRODUCT_CATEGORIES,
+  );
+  useEffect(() => {
+    if (!IS_LIVE_API) return;
+    let cancelled = false;
+    fetchLiveCategories()
+      .then((live) => { if (!cancelled && live.length) setCategories(live); })
+      .catch(() => { /* keep empty; "مشاهده همه محصولات" still works */ });
+    return () => { cancelled = true; };
+  }, []);
   const [isScrolled, setIsScrolled] = useState(false);
   const headerRef = useRef<HTMLElement | null>(null);
 
@@ -174,7 +191,7 @@ export function Header({
                   aria-haspopup="true"
                   onClick={() => togglePanel("categories")}
                   className={cn(
-                    "flex cursor-pointer items-center gap-1 whitespace-nowrap rounded-full px-3.5 py-2 text-sm transition-colors xl:px-4",
+                    "flex cursor-pointer items-center gap-1 whitespace-nowrap rounded-full px-2 py-2 text-[13px] transition-colors xl:px-4 xl:text-sm",
                     isCategoriesOpen
                       ? "bg-surface-light font-bold text-brand-dark"
                       : "font-normal text-text-primary hover:bg-surface-light hover:text-brand-dark",
@@ -199,7 +216,7 @@ export function Header({
                   )}
                 >
                   <div className="grid grid-cols-2 gap-1">
-                    {PRODUCT_CATEGORIES.map((category) => (
+                    {categories.map((category) => (
                       <Link
                         key={category.id}
                         href={category.href}
@@ -237,7 +254,7 @@ export function Header({
             <div className="flex flex-col gap-2 px-2 py-2">
               <p className="px-2 text-[11px] font-bold text-text-muted">دسته‌بندی محصولات</p>
               <div className="flex flex-wrap gap-1.5">
-                {PRODUCT_CATEGORIES.map((category) => (
+                {categories.map((category) => (
                   <Link
                     key={category.id}
                     href={category.href}
@@ -268,7 +285,7 @@ export function Header({
       <div
         className={cn(
           "relative mx-auto w-full max-w-7xl",
-          sticky && "px-4 sm:px-6 lg:px-10",
+          sticky && "px-4 sm:px-6 lg:px-4 xl:px-10",
         )}
       >
         {/* Desktop Header: Splits at top, merges smoothly into a unified dock on scroll */}
@@ -276,8 +293,8 @@ export function Header({
           className={cn(
             "mx-auto hidden w-full items-center justify-between rounded-full border transition-[max-width,padding,background-color,border-color,box-shadow,gap] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] lg:flex",
             isScrolled
-              ? "pointer-events-auto max-w-[1080px] gap-2 border-brand-primary/10 bg-white/90 px-3 py-1.5 shadow-[0_14px_40px_-8px_rgba(23,70,21,0.16)] backdrop-blur-xl"
-              : "pointer-events-none max-w-7xl gap-5 border-transparent bg-white/0 px-0 py-0 shadow-none",
+              ? "pointer-events-auto max-w-[1180px] gap-2 border-brand-primary/10 bg-white/90 px-3 py-1.5 shadow-[0_14px_40px_-8px_rgba(23,70,21,0.16)] backdrop-blur-xl"
+              : "pointer-events-none max-w-7xl gap-3 xl:gap-5 border-transparent bg-white/0 px-0 py-0 shadow-none",
           )}
         >
           {/* Right (RTL Start): Logotype */}
@@ -286,8 +303,8 @@ export function Header({
             className={cn(
               "pointer-events-auto flex shrink-0 items-center justify-center gap-2.5 rounded-full transition-[height,padding,background-color,box-shadow,opacity] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]",
               isScrolled
-                ? "h-[46px] bg-transparent px-4 shadow-none hover:opacity-80"
-                : "h-[62px] bg-white/95 px-7 shadow-[0_8px_28px_rgba(23,70,21,0.08)] backdrop-blur-md hover:bg-white",
+                ? "h-[46px] bg-transparent px-3 shadow-none hover:opacity-80 xl:px-4"
+                : "h-[62px] bg-white/95 px-4 xl:px-7 shadow-[0_8px_28px_rgba(23,70,21,0.08)] backdrop-blur-md hover:bg-white",
             )}
           >
             <Image
@@ -318,14 +335,14 @@ export function Header({
           {/* Left/Center (RTL End): Navigation + Actions */}
           <div
             className={cn(
-              "pointer-events-auto flex flex-1 items-center justify-between gap-4 rounded-full transition-[height,max-width,padding,background-color,box-shadow] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]",
+              "pointer-events-auto flex min-w-0 flex-1 items-center justify-between gap-2 rounded-full xl:gap-4 transition-[height,max-width,padding,background-color,box-shadow] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]",
               isScrolled
                 ? "h-[46px] max-w-full bg-transparent ps-2 pe-0 shadow-none"
-                : "h-[62px] max-w-[900px] bg-white/95 ps-4 pe-3 shadow-[0_8px_28px_rgba(23,70,21,0.08)] backdrop-blur-md",
+                : "h-[62px] max-w-full bg-white/95 ps-2 pe-2 xl:ps-4 xl:pe-3 shadow-[0_8px_28px_rgba(23,70,21,0.08)] backdrop-blur-md",
             )}
           >
             {/* DESKTOP_NAV_PLACEHOLDER */}
-            <nav aria-label="منوی اصلی" className="flex items-center gap-1 xl:gap-2">
+            <nav aria-label="منوی اصلی" className="flex min-w-0 items-center gap-0.5 xl:gap-2">
               {navItems.map((item) => {
                 const isActive = activePath === item.href;
                 return (
@@ -335,7 +352,7 @@ export function Header({
                   <Link
                     href={item.href}
                     className={cn(
-                      "whitespace-nowrap rounded-full px-3.5 py-2 text-sm transition-colors xl:px-4",
+                      "whitespace-nowrap rounded-full px-2 py-2 text-[13px] transition-colors xl:px-4 xl:text-sm",
                       isActive
                         ? "bg-brand-dark font-bold text-white"
                         : "font-normal text-text-primary hover:bg-surface-light hover:text-brand-dark",
@@ -352,14 +369,14 @@ export function Header({
 
             </nav>
             {/* HEADER_ACTIONS_PLACEHOLDER */}
-            <div className="flex shrink-0 items-center gap-2">
+            <div className="flex shrink-0 items-center gap-1.5 xl:gap-2">
               <Link
                 href={trackingHref}
                 aria-label="پیگیری سفارش"
                 title="پیگیری سفارش"
                 className={cn(
                   iconButtonClasses(activePath === trackingHref, "md"),
-                  "border border-border-subtle",
+                  "hidden border border-border-subtle xl:flex",
                 )}
               >
                 <TruckIcon className="h-[19px] w-[19px]" />
@@ -413,7 +430,7 @@ export function Header({
                 <Link
                   href={adminPanelHref}
                   className={cn(
-                    "flex shrink-0 items-center gap-1.5 rounded-full border border-brand-primary/30 bg-surface-light px-4 text-sm font-bold text-brand-dark transition-all duration-300 hover:bg-brand-light",
+                    "flex shrink-0 items-center gap-1.5 rounded-full border border-brand-primary/30 bg-surface-light px-2.5 text-[13px] font-bold text-brand-dark xl:px-4 xl:text-sm transition-all duration-300 hover:bg-brand-light",
                     isScrolled ? "h-9" : "h-10",
                   )}
                 >
@@ -426,7 +443,7 @@ export function Header({
                   href={effectiveAccountHref}
                   aria-label="حساب کاربری"
                   className={cn(
-                    "flex shrink-0 items-center gap-1.5 rounded-full bg-brand-primary px-4 text-sm font-bold text-white transition-all duration-300 hover:bg-brand-dark",
+                    "flex shrink-0 items-center gap-1.5 rounded-full bg-brand-primary px-2.5 text-[13px] font-bold text-white transition-all duration-300 hover:bg-brand-dark xl:px-4 xl:text-sm",
                     isScrolled ? "h-9" : "h-10",
                   )}
                 >
@@ -437,7 +454,7 @@ export function Header({
                 <Link
                   href={loginHref}
                   className={cn(
-                    "flex shrink-0 items-center gap-2 rounded-full bg-brand-primary px-4 text-sm font-bold text-white transition-all duration-300 hover:bg-brand-dark xl:px-5",
+                    "flex shrink-0 items-center gap-1.5 rounded-full bg-brand-primary px-2.5 text-[13px] font-bold text-white transition-all duration-300 hover:bg-brand-dark xl:gap-2 xl:px-5 xl:text-sm",
                     isScrolled ? "h-9" : "h-10",
                   )}
                 >

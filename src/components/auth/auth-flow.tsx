@@ -23,6 +23,7 @@ import {
   registerAccount,
   requestOtp,
   useAuth,
+  useUnifiedSessionCheck,
   validateFullName,
   verifyOtp,
 } from "@/lib/auth";
@@ -57,6 +58,9 @@ export function AuthFlow({ mode }: AuthFlowProps) {
   const searchParams = useSearchParams();
   const nextPath = safeNextPath(searchParams.get("next"));
   const { user, ready } = useAuth();
+  // Already logged in via /admin? Sync the shared backend session; the
+  // effect below then redirects to `next` with no second OTP.
+  const sessionCheckPending = useUnifiedSessionCheck(ready && !user);
 
   const [step, setStep] = useState<Step>("mobile");
   const [mobile, setMobile] = useState("");
@@ -208,7 +212,7 @@ export function AuthFlow({ mode }: AuthFlowProps) {
       ? `/${target}`
       : `/${target}?next=${encodeURIComponent(nextPath)}`;
 
-  if (!ready) {
+  if (!ready || sessionCheckPending) {
     return <AuthFormSkeleton fields={mode === "register" ? 3 : 2} />;
   }
 

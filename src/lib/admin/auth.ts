@@ -1,6 +1,6 @@
 "use client";
 
-import { useSyncExternalStore } from "react";
+import { useMemo, useSyncExternalStore } from "react";
 import { APP_CONFIG } from "@/config/app";
 import { STORAGE_KEYS } from "@/lib/config/storage-keys";
 import { toEnglishDigits } from "@/lib/format";
@@ -17,6 +17,12 @@ import {
   setSessionPresenceCookie,
 } from "@/lib/session-cookies";
 import { apiRequest } from "@/api/client";
+import { clearCustomerLocalSession } from "@/lib/session-clear";
+import {
+  mapBackendAdminRole,
+  syncUnifiedLocalSession,
+  type UnifiedIdentity,
+} from "@/lib/session-sync";
 import { ApiError } from "@/api/errors";
 
 /**
@@ -173,7 +179,10 @@ function readStoredSession(): AdminSession | null {
     }
     const lastActive = parsed.lastActiveAt ?? parsed.startedAt ?? 0;
     if (Date.now() - lastActive > ADMIN_IDLE_TIMEOUT_MS) {
-      clearSession();
+      // Pure read: NEVER clear/emit here. This runs inside
+      // useSyncExternalStore getSnapshot; dispatching the auth event
+      // synchronously re-enters subscribers and can loop the renderer
+      // (tab hang/crash) if storage removal does not stick.
       return null;
     }
     return parsed as AdminSession;
@@ -253,10 +262,11 @@ function liveIdentifier(username: string): string {
 }
 
 function mapLiveRole(role: string | null | undefined): AdminRole {
-  if (role === "AUTHOR") return "writer";
-  if (role === "SUPPORT") return "support";
-  if (role === "POS_MANAGER") return "pos_manager";
-  return "super_admin";
+  // Admin login already proved an ADMIN identity on the backend; unknown
+  // role keys keep the historical super_admin panel mapping here, while
+  // session-sync itself never fabricates a panel session from a role it
+  // does not recognize.
+  return mapBackendAdminRole(role) ?? "super_admin";
 }
 
 function mapLiveAdminError(err: unknown): AdminAuthError {
@@ -394,13 +404,16 @@ export async function verifyAdminLoginOtp(rawCode: string): Promise<AdminUser> {
       );
     }
     try {
-      await apiRequest("/api/v1/auth/admin/otp/verify", {
-        method: "POST",
-        body: {
-          identifier: liveIdentifier(challenge.username),
-          code: toEnglishDigits(rawCode).replace(/\D/g, ""),
+      const verified = await apiRequest<{ user?: UnifiedIdentity }>(
+        "/api/v1/auth/admin/otp/verify",
+        {
+          method: "POST",
+          body: {
+            identifier: liveIdentifier(challenge.username),
+            code: toEnglishDigits(rawCode).replace(/\D/g, ""),
+          },
         },
-      });
+      );
       const me = await apiRequest<LiveAdminMe>("/api/v1/admin/me");
       const startedAt = Date.now();
       const session: AdminSession = {
@@ -416,6 +429,28 @@ export async function verifyAdminLoginOtp(rawCode: string): Promise<AdminUser> {
       };
       writePendingChallenge(null);
       persistSession(session);
+      // Unified session: the same backend cookies now also log the
+      // storefront side in — mirror the identity into the customer
+      // profile + presence cookie so header/account need no second OTP.
+      const identity: UnifiedIdentity = verified?.user?.id
+        ? verified.user
+        : {
+            id: me.id,
+            mobile: me.mobile,
+            email: me.email ?? challenge.email,
+            fullName: me.displayName,
+            type: "ADMIN",
+            role: me.role,
+          };
+      const syncedRole = syncUnifiedLocalSession(
+        { ...identity, email: identity.email ?? session.email },
+        { username: challenge.username, rememberMe: challenge.rememberMe, startedAt },
+      );
+      if (!syncedRole) {
+        // Unrecognized backend role key: keep the panel session this
+        // password+OTP login just proved (historical mapping above).
+        persistSession(session);
+      }
       return {
         id: session.userId,
         username: session.username,
@@ -564,9 +599,14 @@ export function cancelAdminPendingOtp() {
 
 /** Ends the current admin session and clears any pending OTP challenge. */
 export function logoutAdmin() {
+  // Unified logout: leaving the admin/POS panel also ends the storefront
+  // customer session (shared backend cookies + separate local records).
+  clearCustomerLocalSession();
   clearSession();
   if (IS_LIVE_API) {
-    void apiRequest("/api/v1/auth/admin/logout", {
+    // One unified logout: shared cookies + refresh-family revocation ends
+    // both the admin/POS and storefront sessions.
+    void apiRequest("/api/v1/auth/logout", {
       method: "POST",
       body: {},
     }).catch(() => {
@@ -641,24 +681,28 @@ export function useAdminAuth(): AdminAuthState {
     getServerAdminAuthSnapshot,
   );
 
-  if (raw === "undefined") return { user: null, ready: false };
-  if (raw === "") return { user: null, ready: true };
-
-  try {
-    const session = JSON.parse(raw) as AdminSession;
-    return {
-      ready: true,
-      user: {
-        id: session.userId,
-        username: session.username,
-        displayName: session.displayName,
-        role: session.role,
-        email: session.email,
-        mobile: session.mobile,
-        lastLoginAt: new Date(session.startedAt).toISOString(),
-      },
-    };
-  } catch {
-    return { user: null, ready: true };
-  }
+  // Memoize by raw snapshot: a fresh user object every render refired
+  // every effect depending on `user` (login redirect 4x/s during the
+  // OTP countdown re-render -> dual navigation -> tab freeze).
+  return useMemo<AdminAuthState>(() => {
+    if (raw === "undefined") return { user: null, ready: false };
+    if (raw === "") return { user: null, ready: true };
+    try {
+      const session = JSON.parse(raw) as AdminSession;
+      return {
+        ready: true,
+        user: {
+          id: session.userId,
+          username: session.username,
+          displayName: session.displayName,
+          role: session.role,
+          email: session.email,
+          mobile: session.mobile,
+          lastLoginAt: new Date(session.startedAt).toISOString(),
+        },
+      };
+    } catch {
+      return { user: null, ready: true };
+    }
+  }, [raw]);
 }
