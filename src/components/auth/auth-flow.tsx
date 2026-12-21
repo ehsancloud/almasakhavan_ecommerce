@@ -20,6 +20,7 @@ import {
   OTP_LENGTH,
   OTP_RESEND_SECONDS,
   OTP_TTL_SECONDS,
+  isPlaceholderProfileName,
   registerAccount,
   requestOtp,
   useAuth,
@@ -75,15 +76,32 @@ export function AuthFlow({ mode }: AuthFlowProps) {
   const [resendRemaining, setResendRemaining] = useState(0);
   const expiryRemaining = useCountdown(OTP_TTL_SECONDS, otpIssuedAt);
 
-  // Already signed in → straight to the account area.
+  // Already signed in → straight to the account area. Never while the
+  // wizard is mid-flow (otp/profile steps own navigation), and never for
+  // a placeholder-name profile (abandoned name step / unified-session
+  // sync): that user still owes us a real name, so show the profile step.
+  // Placeholder-name session (abandoned name step / unified sync): open
+  // straight on the profile step (adjust state during render, same
+  // pattern as the shells, to avoid setState-in-effect).
+  const placeholderUserId =
+    ready && user && step === "mobile" && isPlaceholderProfileName(user.fullName)
+      ? user.id
+      : null;
+  const [profileStepFor, setProfileStepFor] = useState<string | null>(null);
+  if (placeholderUserId && profileStepFor !== placeholderUserId && user) {
+    setProfileStepFor(placeholderUserId);
+    setMobile(user.mobile);
+    setStep("profile");
+  }
+
   useEffect(() => {
-    if (ready && user) {
-      // Session predates the middleware presence cookie: set it first or
-      // middleware would bounce straight back to /login.
-      setSessionPresenceCookie(CUSTOMER_SESSION_COOKIE);
-      router.replace(nextPath);
-    }
-  }, [ready, user, router, nextPath]);
+    if (!ready || !user || step !== "mobile") return;
+    if (isPlaceholderProfileName(user.fullName)) return;
+    // Session predates the middleware presence cookie: set it first or
+    // middleware would bounce straight back to /login.
+    setSessionPresenceCookie(CUSTOMER_SESSION_COOKIE);
+    router.replace(nextPath);
+  }, [ready, user, step, router, nextPath]);
 
   // Resend cooldown ticks alongside the code expiry.
   useEffect(() => {
@@ -150,7 +168,9 @@ export function AuthFlow({ mode }: AuthFlowProps) {
     try {
       const result = await verifyOtp(mobile, value);
       if (result.status === "login") {
-        router.replace(nextPath);
+        // Hard navigation: a soft replace can be swallowed by the router
+        // cache when an earlier replace to the same path was cancelled.
+        window.location.replace(nextPath);
         return;
       }
       setStep("profile");
@@ -184,11 +204,17 @@ export function AuthFlow({ mode }: AuthFlowProps) {
     setIsSubmitting(true);
     try {
       await registerAccount(mobile, fullName);
-      router.replace(nextPath);
+      // Hard navigation (see handleVerify): guarantees the redirect even
+      // if a previous soft replace to `next` was cancelled/deduped.
+      // Keep the loading state until the browser actually leaves.
+      window.location.replace(nextPath);
     } catch (error) {
-      if (error instanceof AuthError) setFieldError(error.message);
-      else setFormError("ساخت حساب با خطا مواجه شد. لطفاً دوباره تلاش کنید.");
-    } finally {
+      const message =
+        error instanceof AuthError
+          ? error.message
+          : "ساخت حساب با خطا مواجه شد. لطفاً دوباره تلاش کنید.";
+      setFieldError(message);
+      setFormError(message);
       setIsSubmitting(false);
     }
   };

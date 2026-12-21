@@ -182,6 +182,11 @@ const wait = (ms: number) => new Promise((resolve) => window.setTimeout(resolve,
 const LIVE_PROFILE_KEY = "almasakhavan_live_profile_v1";
 const LIVE_PLACEHOLDER_NAME = "مشتری الماس اخوان";
 
+/** True while a live profile still carries the auto-created placeholder name. */
+export function isPlaceholderProfileName(fullName: string | null | undefined): boolean {
+  return !fullName || fullName.trim() === LIVE_PLACEHOLDER_NAME;
+}
+
 interface LiveAuthResponse {
   user: {
     id: string;
@@ -526,10 +531,17 @@ export async function verifyOtp(mobile: string, code: string): Promise<VerifyOtp
       );
       clearPendingOtp();
       const user = toAuthUser(res.user);
-      cacheLiveProfile(user);
-      if (user.fullName === LIVE_PLACEHOLDER_NAME) {
+      if (isPlaceholderProfileName(user.fullName)) {
+        // Do NOT cache the placeholder profile yet: caching it makes
+        // useAuth() report a signed-in user, and the login page's
+        // auto-redirect effect then races the name step — landing on
+        // /account with the placeholder name, or swallowing the later
+        // post-profile redirect and stranding the user on /login.
+        // The backend session cookie already exists; registerAccount()
+        // caches the real profile once the name is saved.
         return { status: "needs-profile", mobile: canonical };
       }
+      cacheLiveProfile(user);
       return { status: "login", user };
     } catch (err) {
       throw mapLiveAuthError(err);

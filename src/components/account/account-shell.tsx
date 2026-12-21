@@ -14,7 +14,12 @@ import { Header } from "@/components/layout/header";
 import { Breadcrumb } from "@/components/ui/breadcrumb";
 import { Button } from "@/components/ui/button";
 import { useCart } from "@/context/cart-context";
-import { logout, useAuth, useUnifiedSessionCheck } from "@/lib/auth";
+import {
+  isPlaceholderProfileName,
+  logout,
+  useAuth,
+  useUnifiedSessionCheck,
+} from "@/lib/auth";
 import { toPersianDigits } from "@/lib/format";
 
 export interface AccountShellProps {
@@ -48,6 +53,11 @@ export function AccountShell({
 
   useEffect(() => {
     if (ready && !user && !sessionCheckPending) {
+      router.replace(`/login?next=${encodeURIComponent(pathname || "/account")}`);
+    }
+    // Placeholder-name profile = name step never finished; send them back
+    // to /login, which now opens straight on the profile step.
+    if (ready && user && isPlaceholderProfileName(user.fullName)) {
       router.replace(`/login?next=${encodeURIComponent(pathname || "/account")}`);
     }
   }, [ready, user, sessionCheckPending, router, pathname]);
