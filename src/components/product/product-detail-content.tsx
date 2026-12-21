@@ -158,17 +158,6 @@ export function ProductDetailContent({
 
   const cartLineId = selectedVariant ? selectedVariant.id : product.id;
   const currentQty = quantitiesById[cartLineId] ?? 0;
-  const [justAdded, setJustAdded] = useState(false);
-  const prevQtyRef = useRef(currentQty);
-  useEffect(() => {
-    const prev = prevQtyRef.current;
-    prevQtyRef.current = currentQty;
-    if (prev === 0 && currentQty > 0) {
-      setJustAdded(true);
-      const t = setTimeout(() => setJustAdded(false), 650);
-      return () => clearTimeout(t);
-    }
-  }, [currentQty]);
   const hasLiveStock = Boolean(selectedVariant && liveAdminProduct?.manageStock);
   const availableStock = selectedVariant ? selectedVariant.stock : 99;
   const isOutOfStock = hasLiveStock && availableStock <= 0;
@@ -483,75 +472,21 @@ export function ProductDetailContent({
                   <HeartIcon filled={isFavorite} className="h-5 w-5" />
                 </button>
 
-                {/* Morphing purchase pill: add button <-> quantity stepper */}
-                <div
-                  data-cart-morph={currentQty > 0 ? "stepper" : "add"}
-                  className={cn(
-                    "relative h-12 min-w-0 flex-1 overflow-hidden rounded-full border transition-[background-color,border-color,box-shadow] duration-[420ms] ease-[cubic-bezier(0.34,1.4,0.64,1)] motion-reduce:transition-none",
-                    currentQty > 0
-                      ? "border-brand-primary/25 bg-surface-light shadow-inner"
-                      : isOutOfStock
-                        ? "border-transparent bg-disabled-bg"
-                        : "border-transparent bg-brand-primary shadow-card hover:bg-brand-dark",
-                  )}
-                >
-                  {/* Add layer */}
-                  <button
-                    type="button"
-                    disabled={isOutOfStock || currentQty > 0}
-                    tabIndex={currentQty > 0 ? -1 : 0}
-                    aria-hidden={currentQty > 0}
-                    onClick={() => handleSetCartQty(product, 1, selectedWeight)}
-                    className={cn(
-                      "absolute inset-0 flex items-center justify-center gap-2 text-base font-bold text-white transition-[opacity,transform] duration-300 ease-[cubic-bezier(0.34,1.56,0.64,1)] motion-reduce:transition-none",
-                      isOutOfStock ? "cursor-not-allowed text-disabled-text" : "cursor-pointer active:scale-[0.98]",
-                      currentQty > 0
-                        ? "pointer-events-none -translate-y-2 scale-90 opacity-0"
-                        : "pointer-events-auto translate-y-0 scale-100 opacity-100 delay-75",
-                    )}
-                  >
-                    <CartIcon className="h-5 w-5 shrink-0 transition-transform duration-300 motion-reduce:transition-none" />
-                    {isOutOfStock ? "ناموجود" : "افزودن به سبد خرید"}
-                  </button>
-
-                  {/* Checkmark flash on first add */}
-                  <span
-                    aria-hidden
-                    className={cn(
-                      "pointer-events-none absolute inset-0 z-10 flex items-center justify-center text-brand-primary transition-[opacity,transform] duration-300 ease-[cubic-bezier(0.34,1.56,0.64,1)] motion-reduce:transition-none",
-                      justAdded ? "scale-100 opacity-100" : "scale-50 opacity-0",
-                    )}
-                  >
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" className="h-6 w-6">
-                      <path d="M20 6 9 17l-5-5" />
-                    </svg>
-                  </span>
-
-                  {/* Stepper layer */}
+                {/* Add button morphs into the green plus inside the qty pill */}
+                <div data-cart-morph={currentQty > 0 ? "plus" : "add"} className="relative h-12 min-w-0 flex-1">
+                  {/* Qty section (separate from the morphing button) */}
                   <div
                     aria-hidden={currentQty === 0}
                     className={cn(
-                      "absolute inset-0 flex items-center justify-between px-1.5 transition-[opacity,transform] duration-[380ms] ease-[cubic-bezier(0.34,1.4,0.64,1)] motion-reduce:transition-none",
-                      currentQty > 0
-                        ? "pointer-events-auto translate-y-0 scale-100 opacity-100 delay-100"
-                        : "pointer-events-none translate-y-2 scale-90 opacity-0",
+                      "absolute inset-0 flex items-center rounded-full border border-brand-primary/25 bg-surface-light px-1.5 shadow-inner transition-[opacity,transform] duration-[420ms] ease-[cubic-bezier(0.34,1.4,0.64,1)] motion-reduce:transition-none",
+                      currentQty > 0 ? "pointer-events-auto scale-100 opacity-100" : "pointer-events-none scale-[0.98] opacity-0",
                     )}
                   >
-                    <Button
-                      variant="primary"
-                      size="icon-sm"
-                      tabIndex={currentQty > 0 ? 0 : -1}
-                      aria-label="افزایش تعداد"
-                      disabled={hasLiveStock && currentQty >= availableStock}
-                      onClick={() => handleSetCartQty(product, currentQty + 1, selectedWeight)}
-                      className="h-9 w-9 shrink-0 transition-transform duration-200 hover:scale-105 active:scale-90 motion-reduce:transition-none"
-                    >
-                      <PlusIcon className="h-4 w-4" />
-                    </Button>
+                    <span className="w-9 shrink-0" aria-hidden />
                     <span
                       key={currentQty}
                       aria-live="polite"
-                      className="animate-[qty-pop_220ms_cubic-bezier(0.34,1.56,0.64,1)] text-sm font-bold text-brand-dark tabular-nums sm:text-base motion-reduce:animate-none"
+                      className="flex-1 animate-[qty-pop_220ms_cubic-bezier(0.34,1.56,0.64,1)] text-center text-sm font-bold text-brand-dark tabular-nums sm:text-base motion-reduce:animate-none"
                     >
                       {toPersianDigits(Math.max(currentQty, 1))} عدد در سبد
                     </span>
@@ -569,6 +504,41 @@ export function ProductDetailContent({
                       {currentQty === 1 ? <TrashIcon className="h-4 w-4" /> : <MinusIcon className="h-4 w-4" />}
                     </Button>
                   </div>
+
+                  {/* The button itself: full add pill -> green plus */}
+                  <button
+                    type="button"
+                    data-green-plus={currentQty > 0 || undefined}
+                    disabled={isOutOfStock || (currentQty > 0 && hasLiveStock && currentQty >= availableStock)}
+                    aria-label={currentQty > 0 ? "افزایش تعداد" : isOutOfStock ? "ناموجود" : "افزودن به سبد خرید"}
+                    onClick={() => handleSetCartQty(product, currentQty + 1, selectedWeight)}
+                    className={cn(
+                      "absolute z-10 flex items-center justify-center overflow-hidden rounded-full font-bold text-white transition-all duration-[420ms] ease-[cubic-bezier(0.34,1.4,0.64,1)] motion-reduce:transition-none",
+                      currentQty > 0
+                        ? "start-1.5 top-1.5 h-9 w-9 bg-brand-primary shadow-card hover:scale-105 hover:bg-brand-dark active:scale-90"
+                        : isOutOfStock
+                          ? "start-0 top-0 h-12 w-full cursor-not-allowed bg-disabled-bg text-disabled-text"
+                          : "start-0 top-0 h-12 w-full cursor-pointer bg-brand-primary text-base shadow-card hover:bg-brand-dark active:scale-[0.98]",
+                    )}
+                  >
+                    <span
+                      aria-hidden={currentQty > 0}
+                      className={cn(
+                        "absolute flex items-center gap-2 whitespace-nowrap transition-[opacity,transform] duration-200 motion-reduce:transition-none",
+                        currentQty > 0 ? "scale-75 opacity-0" : "scale-100 opacity-100 delay-100",
+                      )}
+                    >
+                      <CartIcon className="h-5 w-5 shrink-0" />
+                      {isOutOfStock ? "ناموجود" : "افزودن به سبد خرید"}
+                    </span>
+                    <PlusIcon
+                      aria-hidden={currentQty === 0}
+                      className={cn(
+                        "absolute h-4 w-4 transition-[opacity,transform] duration-300 ease-[cubic-bezier(0.34,1.56,0.64,1)] motion-reduce:transition-none",
+                        currentQty > 0 ? "rotate-0 scale-100 opacity-100 delay-150" : "-rotate-90 scale-50 opacity-0",
+                      )}
+                    />
+                  </button>
                 </div>
 
                 {/* View-cart slides in without shifting the row height */}
