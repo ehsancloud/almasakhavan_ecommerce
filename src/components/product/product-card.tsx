@@ -309,7 +309,7 @@ function CartMorphAction({
   return (
     <div
       className={cn(
-        "relative inline-flex max-w-full shrink-0 items-center overflow-hidden rounded-full border transition-[width,background-color,border-color] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]",
+        "relative inline-flex max-w-full shrink-0 items-center overflow-hidden rounded-full border transition-[width,background-color,border-color,box-shadow] duration-[420ms] ease-[cubic-bezier(0.34,1.4,0.64,1)] motion-reduce:transition-none",
         styles.pillHeight,
         widthClass,
         isExpanded
@@ -327,7 +327,7 @@ function CartMorphAction({
         title={!isButtonMode ? addToCartLabel : undefined}
         onClick={onAddToCart}
         className={cn(
-          "group/cart absolute inset-0 flex items-center justify-center gap-1.5 cursor-pointer transition-[opacity,transform] duration-200 ease-out focus-visible:outline-none",
+          "group/cart absolute inset-0 flex items-center justify-center gap-1.5 cursor-pointer transition-[opacity,transform] duration-300 ease-[cubic-bezier(0.34,1.56,0.64,1)] motion-reduce:transition-none active:scale-95 focus-visible:outline-none",
           isButtonMode && "px-3 text-xs font-bold whitespace-nowrap",
           isExpanded
             ? "pointer-events-none scale-90 opacity-0"
@@ -351,7 +351,7 @@ function CartMorphAction({
       <div
         aria-hidden={!isExpanded}
         className={cn(
-          "absolute inset-0 flex items-center justify-between px-1 transition-[opacity,transform] duration-200 ease-out",
+          "absolute inset-0 flex items-center justify-between px-1 transition-[opacity,transform] duration-[380ms] ease-[cubic-bezier(0.34,1.4,0.64,1)] motion-reduce:transition-none",
           isExpanded
             ? "pointer-events-auto scale-100 opacity-100 delay-75"
             : "pointer-events-none scale-90 opacity-0",
@@ -363,14 +363,14 @@ function CartMorphAction({
           tabIndex={isExpanded ? 0 : -1}
           aria-label="افزایش تعداد"
           onClick={onIncrease}
-          className={cn(styles.stepBtnSize, "active:scale-95")}
+          className={cn(styles.stepBtnSize, "transition-transform duration-200 hover:scale-110 active:scale-90 motion-reduce:transition-none")}
         >
           <PlusIcon className="h-3 w-3" />
         </Button>
 
         <span
           key={quantity}
-          className="min-w-[18px] text-center text-[13px] font-bold text-brand-dark tabular-nums animate-[qty-pop_180ms_ease-out]"
+          className="min-w-[18px] text-center text-[13px] font-bold text-brand-dark tabular-nums animate-[qty-pop_220ms_cubic-bezier(0.34,1.56,0.64,1)] motion-reduce:animate-none"
         >
           {persianDigits ? toPersianDigits(quantity) : quantity}
         </span>

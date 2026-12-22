@@ -66,9 +66,9 @@ export function AdminShell({ children }: AdminShellProps) {
     };
   }, [drawerOpen, closeDrawer]);
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
     closeDrawer();
-    logoutAdmin();
+    await logoutAdmin();
     // Hard navigation so the login form cannot be restored from router
     // cache with the previous OTP step/digits, and the guard effect
     // cannot race this redirect.

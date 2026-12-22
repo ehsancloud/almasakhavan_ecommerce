@@ -28,6 +28,8 @@ import {
   ADMIN_AUTH_EVENT_NAME,
   CUSTOMER_AUTH_EVENT,
   clearAdminLocalSession,
+  clearLogoutTombstone,
+  sessionSyncBlocked,
 } from "@/lib/session-clear";
 
 export const LIVE_PROFILE_KEY = "almasakhavan_live_profile_v1";
@@ -94,9 +96,17 @@ function readExistingAdminSession(): AdminSession | null {
  */
 export function syncUnifiedLocalSession(
   identity: UnifiedIdentity,
-  opts: { username?: string; rememberMe?: boolean; startedAt?: number } = {},
+  opts: {
+    username?: string;
+    rememberMe?: boolean;
+    startedAt?: number;
+    /** Fresh OTP/password login in this tab: clears the logout tombstone. */
+    explicitLogin?: boolean;
+  } = {},
 ): AdminRole | null {
   if (typeof window === "undefined") return null;
+  if (opts.explicitLogin) clearLogoutTombstone();
+  else if (sessionSyncBlocked()) return null;
 
   // Storefront side: cached public profile (useAuth renders from this).
   try {

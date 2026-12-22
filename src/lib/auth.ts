@@ -18,7 +18,13 @@ import {
 } from "@/lib/session-cookies";
 import { syncUnifiedLocalSession } from "@/lib/session-sync";
 import { apiRequest } from "@/api/client";
-import { clearAdminLocalSession } from "@/lib/session-clear";
+import {
+  beginUnifiedLogout,
+  clearAdminLocalSession,
+  currentSessionGeneration,
+  endUnifiedLogout,
+  sessionSyncBlocked,
+} from "@/lib/session-clear";
 import { ApiError } from "@/api/errors";
 
 /**
@@ -182,6 +188,11 @@ const wait = (ms: number) => new Promise((resolve) => window.setTimeout(resolve,
 const LIVE_PROFILE_KEY = "almasakhavan_live_profile_v1";
 const LIVE_PLACEHOLDER_NAME = "مشتری الماس اخوان";
 
+/** True while a live profile still carries the auto-created placeholder name. */
+export function isPlaceholderProfileName(fullName: string | null | undefined): boolean {
+  return !fullName || fullName.trim() === LIVE_PLACEHOLDER_NAME;
+}
+
 interface LiveAuthResponse {
   user: {
     id: string;
@@ -194,13 +205,16 @@ interface LiveAuthResponse {
   };
 }
 
-function cacheLiveProfile(user: AuthUser | null) {
+function cacheLiveProfile(
+  user: AuthUser | null,
+  opts: { explicitLogin?: boolean } = {},
+) {
   if (user) {
     // Unified session: mirror the backend identity into BOTH local records
     // (storefront profile + admin session for admin identities, stale admin
     // record cleared for plain customers) so neither side asks for a
     // second OTP.
-    syncUnifiedLocalSession(user);
+    syncUnifiedLocalSession(user, { explicitLogin: opts.explicitLogin });
   } else {
     removeKey(LIVE_PROFILE_KEY);
     clearSessionPresenceCookie(CUSTOMER_SESSION_COOKIE);
@@ -261,6 +275,10 @@ export function revalidateLiveSession(
 ): Promise<AuthUser | null> {
   if (!IS_LIVE_API || typeof window === "undefined")
     return Promise.resolve(null);
+  // After a logout in this tab, never resurrect from a session cookie
+  // whose server-side revocation may have been aborted/failed; only an
+  // explicit fresh login clears the tombstone.
+  if (sessionSyncBlocked()) return Promise.resolve(null);
   if (sessionRevalidateInFlight) return sessionRevalidateInFlight;
   if (!opts.force) {
     if (Date.now() - lastSessionRevalidateAt < 10_000)
@@ -275,6 +293,7 @@ export function revalidateLiveSession(
       return Promise.resolve(null);
   }
   lastSessionRevalidateAt = Date.now();
+  const generation = currentSessionGeneration();
   sessionRevalidateInFlight = (async (): Promise<AuthUser | null> => {
     try {
       let raw: LiveAuthResponse["user"] | undefined;
@@ -293,6 +312,9 @@ export function revalidateLiveSession(
             ? (res as LiveAuthResponse).user
             : (res as LiveAuthResponse["user"]);
       }
+      // Logout happened while this check was in flight: its result is
+      // stale and must not re-cache the profile it just cleared.
+      if (sessionSyncBlocked(generation)) return null;
       if (raw?.id) {
         const user = toAuthUser(raw, readLiveProfile());
         cacheLiveProfile(user);
@@ -300,6 +322,7 @@ export function revalidateLiveSession(
       }
       return readLiveProfile();
     } catch (err) {
+      if (sessionSyncBlocked(generation)) return null;
       if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
         cacheLiveProfile(null);
         return null;
@@ -526,10 +549,17 @@ export async function verifyOtp(mobile: string, code: string): Promise<VerifyOtp
       );
       clearPendingOtp();
       const user = toAuthUser(res.user);
-      cacheLiveProfile(user);
-      if (user.fullName === LIVE_PLACEHOLDER_NAME) {
+      if (isPlaceholderProfileName(user.fullName)) {
+        // Do NOT cache the placeholder profile yet: caching it makes
+        // useAuth() report a signed-in user, and the login page's
+        // auto-redirect effect then races the name step — landing on
+        // /account with the placeholder name, or swallowing the later
+        // post-profile redirect and stranding the user on /login.
+        // The backend session cookie already exists; registerAccount()
+        // caches the real profile once the name is saved.
         return { status: "needs-profile", mobile: canonical };
       }
+      cacheLiveProfile(user, { explicitLogin: true });
       return { status: "login", user };
     } catch (err) {
       throw mapLiveAuthError(err);
@@ -599,7 +629,7 @@ export async function registerAccount(mobile: string, fullName: string): Promise
         body: { fullName: fullName.trim().replace(/\s+/g, " ") },
       });
       const user = toAuthUser(res, readLiveProfile());
-      cacheLiveProfile(user);
+      cacheLiveProfile(user, { explicitLogin: true });
       return user;
     } catch (err) {
       throw mapLiveAuthError(err);
@@ -647,24 +677,35 @@ function startSession(userId: string) {
   emitAuthChange();
 }
 
-export function logout() {
+export async function logout(): Promise<void> {
   // Unified logout: leaving the storefront account also ends any admin
   // panel session (shared backend cookies + separate local records).
-  clearAdminLocalSession();
-  removeKey(SESSION_KEY);
-  clearSessionPresenceCookie(CUSTOMER_SESSION_COOKIE);
-  if (IS_LIVE_API) {
-    cacheLiveProfile(null);
-    // One unified logout: shared cookies + refresh-family revocation ends
-    // both the storefront and admin/POS sessions.
-    void apiRequest("/api/v1/auth/logout", {
-      method: "POST",
-      body: {},
-    }).catch(() => {
-      // Local session already cleared; server cookie expires on its own.
-    });
-  }
+  // Await the server logout BEFORE the caller hard-navigates: navigating
+  // immediately aborted the request, leaving the HttpOnly session valid
+  // so the next login click silently resurrected the account (no OTP).
+  beginUnifiedLogout();
+  const clearLocal = () => {
+    clearAdminLocalSession();
+    removeKey(SESSION_KEY);
+    clearSessionPresenceCookie(CUSTOMER_SESSION_COOKIE);
+    if (IS_LIVE_API) cacheLiveProfile(null);
+  };
+  clearLocal();
   emitAuthChange();
+  try {
+    if (IS_LIVE_API) {
+      await Promise.race([
+        apiRequest("/api/v1/auth/logout", { method: "POST", body: {} }),
+        wait(4000),
+      ]).catch(() => {
+        // Tombstone still blocks local resurrection if this failed.
+      });
+    }
+  } finally {
+    clearLocal();
+    endUnifiedLogout();
+    emitAuthChange();
+  }
 }
 
 /** Updates the signed-in user's profile and notifies subscribers. */

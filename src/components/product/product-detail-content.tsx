@@ -472,82 +472,94 @@ export function ProductDetailContent({
                   <HeartIcon filled={isFavorite} className="h-5 w-5" />
                 </button>
 
-                {currentQty === 0 ? (
-                  <Button
-                    variant="primary"
-                    size="lg"
-                    fullWidth
-                    disabled={isOutOfStock}
-                    onClick={() =>
-                      handleSetCartQty(product, 1, selectedWeight)
-                    }
-                    startIcon={<CartIcon className="h-5 w-5" />}
+                {/* Add button morphs into the green plus inside the qty pill */}
+                <div data-cart-morph={currentQty > 0 ? "plus" : "add"} className="relative h-12 min-w-0 flex-1">
+                  {/* Qty section (separate from the morphing button) */}
+                  <div
+                    aria-hidden={currentQty === 0}
+                    className={cn(
+                      "absolute inset-0 flex items-center rounded-full border border-brand-primary/25 bg-surface-light px-1.5 shadow-inner transition-[opacity,transform] duration-[420ms] ease-[cubic-bezier(0.34,1.4,0.64,1)] motion-reduce:transition-none",
+                      currentQty > 0 ? "pointer-events-auto scale-100 opacity-100" : "pointer-events-none scale-[0.98] opacity-0",
+                    )}
                   >
-                    {isOutOfStock ? "ناموجود" : "افزودن به سبد خرید"}
-                  </Button>
-                ) : (
-                  <div className="flex flex-1 flex-wrap sm:flex-nowrap items-center gap-2.5">
-                    <div className="flex h-12 flex-1 min-w-[140px] items-center justify-between rounded-full border border-brand-primary/20 bg-surface-light px-1.5">
-                      <Button
-                        variant="primary"
-                        size="icon-sm"
-                        aria-label="افزایش تعداد"
-                        disabled={hasLiveStock && currentQty >= availableStock}
-                        onClick={() =>
-                          handleSetCartQty(
-                            product,
-                            currentQty + 1,
-                            selectedWeight,
-                          )
-                        }
-                        className="h-9 w-9"
-                      >
-                        <PlusIcon className="h-4 w-4" />
-                      </Button>
-
-                      <span className="text-sm sm:text-base font-bold text-brand-dark tabular-nums">
-                        {toPersianDigits(currentQty)} عدد در سبد
-                      </span>
-
-                      <Button
-                        variant="ghost"
-                        size="icon-sm"
-                        aria-label={
-                          currentQty === 1 ? "حذف از سبد خرید" : "کاهش تعداد"
-                        }
-                        onClick={() =>
-                          handleSetCartQty(
-                            product,
-                            currentQty - 1,
-                            selectedWeight,
-                          )
-                        }
-                        className={cn(
-                          "h-9 w-9",
-                          currentQty === 1
-                            ? "text-rose-text hover:bg-rose-soft/80"
-                            : "text-brand-dark hover:bg-white",
-                        )}
-                      >
-                        {currentQty === 1 ? (
-                          <TrashIcon className="h-4 w-4" />
-                        ) : (
-                          <MinusIcon className="h-4 w-4" />
-                        )}
-                      </Button>
-                    </div>
-
-                    <Button
-                      href="/cart"
-                      variant="outline"
-                      size="lg"
-                      className="h-12 px-5 whitespace-nowrap w-full sm:w-auto"
-                      endIcon={<ArrowLeftIcon className="h-4 w-4" />}
+                    <span className="w-9 shrink-0" aria-hidden />
+                    <span
+                      key={currentQty}
+                      aria-live="polite"
+                      className="flex-1 animate-[qty-pop_220ms_cubic-bezier(0.34,1.56,0.64,1)] text-center text-sm font-bold text-brand-dark tabular-nums sm:text-base motion-reduce:animate-none"
                     >
-                      مشاهده سبد
+                      {toPersianDigits(Math.max(currentQty, 1))} عدد در سبد
+                    </span>
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      tabIndex={currentQty > 0 ? 0 : -1}
+                      aria-label={currentQty === 1 ? "حذف از سبد خرید" : "کاهش تعداد"}
+                      onClick={() => handleSetCartQty(product, currentQty - 1, selectedWeight)}
+                      className={cn(
+                        "h-9 w-9 shrink-0 transition-transform duration-200 hover:scale-105 active:scale-90 motion-reduce:transition-none",
+                        currentQty === 1 ? "text-rose-text hover:bg-rose-soft/80" : "text-brand-dark hover:bg-white",
+                      )}
+                    >
+                      {currentQty === 1 ? <TrashIcon className="h-4 w-4" /> : <MinusIcon className="h-4 w-4" />}
                     </Button>
                   </div>
-                )}
+
+                  {/* The button itself: full add pill -> green plus */}
+                  <button
+                    type="button"
+                    data-green-plus={currentQty > 0 || undefined}
+                    disabled={isOutOfStock || (currentQty > 0 && hasLiveStock && currentQty >= availableStock)}
+                    aria-label={currentQty > 0 ? "افزایش تعداد" : isOutOfStock ? "ناموجود" : "افزودن به سبد خرید"}
+                    onClick={() => handleSetCartQty(product, currentQty + 1, selectedWeight)}
+                    className={cn(
+                      "absolute z-10 flex items-center justify-center overflow-hidden rounded-full font-bold text-white transition-all duration-[420ms] ease-[cubic-bezier(0.34,1.4,0.64,1)] motion-reduce:transition-none",
+                      currentQty > 0
+                        ? "start-1.5 top-1.5 h-9 w-9 bg-brand-primary shadow-card hover:scale-105 hover:bg-brand-dark active:scale-90"
+                        : isOutOfStock
+                          ? "start-0 top-0 h-12 w-full cursor-not-allowed bg-disabled-bg text-disabled-text"
+                          : "start-0 top-0 h-12 w-full cursor-pointer bg-brand-primary text-base shadow-card hover:bg-brand-dark active:scale-[0.98]",
+                    )}
+                  >
+                    <span
+                      aria-hidden={currentQty > 0}
+                      className={cn(
+                        "absolute flex items-center gap-2 whitespace-nowrap transition-[opacity,transform] duration-200 motion-reduce:transition-none",
+                        currentQty > 0 ? "scale-75 opacity-0" : "scale-100 opacity-100 delay-100",
+                      )}
+                    >
+                      <CartIcon className="h-5 w-5 shrink-0" />
+                      {isOutOfStock ? "ناموجود" : "افزودن به سبد خرید"}
+                    </span>
+                    <PlusIcon
+                      aria-hidden={currentQty === 0}
+                      className={cn(
+                        "absolute h-4 w-4 transition-[opacity,transform] duration-300 ease-[cubic-bezier(0.34,1.56,0.64,1)] motion-reduce:transition-none",
+                        currentQty > 0 ? "rotate-0 scale-100 opacity-100 delay-150" : "-rotate-90 scale-50 opacity-0",
+                      )}
+                    />
+                  </button>
+                </div>
+
+                {/* View-cart slides in without shifting the row height */}
+                <div
+                  aria-hidden={currentQty === 0}
+                  className={cn(
+                    "shrink-0 overflow-hidden transition-[width,opacity,transform] duration-[420ms] ease-[cubic-bezier(0.34,1.4,0.64,1)] motion-reduce:transition-none",
+                    currentQty > 0 ? "w-[132px] translate-x-0 opacity-100 sm:w-[150px]" : "pointer-events-none w-0 translate-x-3 opacity-0",
+                  )}
+                >
+                  <Button
+                    href="/cart"
+                    variant="outline"
+                    size="lg"
+                    tabIndex={currentQty > 0 ? 0 : -1}
+                    className="h-12 w-[132px] whitespace-nowrap px-4 sm:w-[150px]"
+                    endIcon={<ArrowLeftIcon className="h-4 w-4" />}
+                  >
+                    مشاهده سبد
+                  </Button>
+                </div>
               </div>
             </div>
           </div>
