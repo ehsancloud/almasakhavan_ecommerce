@@ -37,6 +37,39 @@ export function registerApiClientHooks(next: ApiClientHooks): void {
   hooks.onForbidden = next.onForbidden;
 }
 
+const GUEST_TOKEN_KEY = "almasakhavan_guest_token";
+
+/** Current guest-cart identity, created on first use. */
+export function getGuestToken(): string | null {
+  if (typeof window === "undefined") return null;
+  try {
+    let token = window.localStorage.getItem(GUEST_TOKEN_KEY);
+    if (!token) {
+      token = crypto.randomUUID();
+      window.localStorage.setItem(GUEST_TOKEN_KEY, token);
+    }
+    return token;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Starts a fresh guest identity. Called after a guest cart is merged into
+ * a customer's account and on logout, so the browser's guest cart is empty
+ * while the customer's cart stays saved on their account.
+ */
+export function rotateGuestToken(): string | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const token = crypto.randomUUID();
+    window.localStorage.setItem(GUEST_TOKEN_KEY, token);
+    return token;
+  } catch {
+    return null;
+  }
+}
+
 export interface ApiRequestOptions<TBody = unknown> {
   /** Internal: prevents infinite refresh loops. */
   _retriedAfterRefresh?: boolean;
@@ -98,16 +131,8 @@ export async function apiRequest<TResponse, TBody = unknown>(
   };
   // Guest cart identity for the backend cart/checkout endpoints.
   if (typeof window !== "undefined" && !headers["x-guest-token"]) {
-    try {
-      let guestToken = window.localStorage.getItem("almasakhavan_guest_token");
-      if (!guestToken) {
-        guestToken = crypto.randomUUID();
-        window.localStorage.setItem("almasakhavan_guest_token", guestToken);
-      }
-      headers["x-guest-token"] = guestToken;
-    } catch {
-      // Storage unavailable; guest cart simply won't persist.
-    }
+    const guestToken = getGuestToken();
+    if (guestToken) headers["x-guest-token"] = guestToken;
   }
   if (options.body !== undefined && !(options.body instanceof FormData)) {
     headers["Content-Type"] = "application/json";

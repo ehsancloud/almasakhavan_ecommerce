@@ -10,11 +10,11 @@ import { ListRowsSkeleton, Skeleton, SkeletonRegion } from "@/components/ui/skel
 import { useAccountOrders } from "@/lib/account-orders";
 import { useAuth } from "@/lib/auth";
 import { PAYMENT_GATEWAYS } from "@/data/checkout";
-import { getShippingMethod } from "@/lib/order";
+import { shippingMethodLabel } from "@/lib/order";
 import { formatPrice, toPersianDigits } from "@/lib/format";
 import {
-  ORDER_STATUS_HINTS,
-  ORDER_STATUS_LABELS,
+  orderStatusHint,
+  orderStatusLabel,
   formatOrderDateTime,
   normalizeOrderCode,
   orderItemCount,
@@ -80,12 +80,11 @@ export function AccountOrderDetailContent({ code }: AccountOrderDetailContentPro
     );
   }
 
-  const shipping = getShippingMethod(order.shippingMethodId);
   const gateway = PAYMENT_GATEWAYS.find((entry) => entry.id === order.gatewayId);
 
   return (
     <AccountShell
-      subtitle={ORDER_STATUS_HINTS[order.status]}
+      subtitle={orderStatusHint(order, order.status)}
       breadcrumb={`#${order.code.replace(/^#+/, "")}`}
       breadcrumbHref="/account/orders"
     >
@@ -115,7 +114,7 @@ export function AccountOrderDetailContent({ code }: AccountOrderDetailContentPro
 
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
           <PaymentDetailsCard order={order} gatewayTitle={gateway?.title ?? "درگاه بانکی"} />
-          <ShippingDetailsCard order={order} shippingLabel={`${shipping.title} (${shipping.eta})`} />
+          <ShippingDetailsCard order={order} shippingLabel={shippingMethodLabel(order)} />
         </div>
 
         <section className="flex flex-col gap-3 rounded-[22px] border border-border-subtle bg-white p-4 shadow-card">
@@ -129,7 +128,7 @@ export function AccountOrderDetailContent({ code }: AccountOrderDetailContentPro
                 />
                 <div className="flex flex-1 flex-wrap items-center justify-between gap-2">
                   <span className="text-xs font-bold text-text-primary">
-                    {ORDER_STATUS_LABELS[event.status]}
+                    {orderStatusLabel(order, event.status)}
                   </span>
                   <span className="text-[11px] text-text-muted">
                     {formatOrderDateTime(event.at)}

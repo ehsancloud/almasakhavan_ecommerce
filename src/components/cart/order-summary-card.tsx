@@ -31,11 +31,15 @@ export function OrderSummaryCard({
   const resolvedShippingLabel =
     shippingLabel ??
     (shippingCost === null
-      ? "محاسبه در مرحله پرداخت"
+      ? "پس از انتخاب روش ارسال"
       : shippingCost === 0
         ? "رایگان"
         : `${formatPrice(shippingCost)} تومان`);
-  const payable = Math.max(0, subtotal - discount + (shippingCost ?? 0));
+  // An empty cart has no shipping and nothing payable — never let the
+  // default method's fee (e.g. 80,000) leak into an empty summary.
+  const payable = isEmpty
+    ? 0
+    : Math.max(0, subtotal - discount + (shippingCost ?? 0));
 
   return (
     <aside
@@ -92,8 +96,8 @@ export function OrderSummaryCard({
           {!isEmpty && (
             <p className="text-[11px] leading-5 text-text-muted">
               {shippingCost === null
-                ? "هزینه ارسال در مرحله پرداخت محاسبه و به مبلغ بالا اضافه می‌شود."
-                : "هزینه ارسال بر اساس روش پیش‌فرض محاسبه شده و در مرحله پرداخت قابل تغییر است."}
+                ? "هزینه ارسال پس از انتخاب روش ارسال در مرحله پرداخت به مبلغ بالا اضافه می‌شود."
+                : "هزینه ارسال بر اساس روش انتخاب‌شده محاسبه شده است."}
             </p>
           )}
         </div>

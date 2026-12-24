@@ -464,6 +464,10 @@ export function mapBackendAccountOrder(raw: Json): DemoOrder {
     shippingCost: num(raw.shippingCost),
     total: num(raw.total),
     shippingMethodId: "post",
+    // Name snapshot from the backend; drives pickup wording
+    // ("آماده تحویل حضوری" instead of "ارسال شده") in the timeline.
+    shippingMethodTitle:
+      str(raw.shippingMethod, str(raw.shippingMethodName)) || undefined,
     gatewayId: "zarinpal",
     recipient: {
       firstName: nameParts[0] ?? "",
@@ -674,49 +678,6 @@ export async function startLiveWalletDeposit(
     idempotencyKey: crypto.randomUUID(),
   });
   return { redirectUrl: str(res.redirectUrl) || null, amount: num(res.amount, amount) };
-}
-
-/* ------------------------------------------------------------------ */
-/* Postal code lookup (checkout autofill; never blocks checkout)       */
-/* ------------------------------------------------------------------ */
-
-export type PostalLookupResult =
-  | { ok: true; province: string; city: string; address?: string }
-  | { ok: false; status: number; message: string };
-
-/**
- * GET /api/v1/postal/:code — 200 {province,city,address?}, 404/400 invalid or
- * not found, 501 provider not configured. Every failure is a soft result so
- * checkout can fall back to manual entry; no data is ever fabricated.
- */
-export async function lookupPostalCode(code: string): Promise<PostalLookupResult> {
-  try {
-    const res = await apiRequest<Json>(`/api/v1/postal/${encodeURIComponent(code)}`);
-    const province = str(res.province);
-    const city = str(res.city);
-    if (!province && !city) {
-      return { ok: false, status: 404, message: "کد پستی یافت نشد؛ نشانی را دستی وارد کنید." };
-    }
-    return { ok: true, province, city, address: str(res.address) || undefined };
-  } catch (err) {
-    const status =
-      err && typeof err === "object" && "status" in err
-        ? num((err as { status: unknown }).status)
-        : 0;
-    if (status === 501) {
-      return {
-        ok: false, status,
-        message: "استعلام کد پستی در حال حاضر فعال نیست؛ نشانی را دستی وارد کنید.",
-      };
-    }
-    if (status === 404 || status === 400) {
-      return { ok: false, status, message: "کد پستی یافت نشد؛ نشانی را دستی وارد کنید." };
-    }
-    return {
-      ok: false, status,
-      message: "استعلام کد پستی انجام نشد؛ نشانی را دستی وارد کنید.",
-    };
-  }
 }
 
 /* ------------------------------------------------------------------ */

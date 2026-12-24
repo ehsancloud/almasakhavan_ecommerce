@@ -8,7 +8,8 @@ import { formatPrice, toPersianDigits } from "@/lib/format";
 export interface CheckoutSummaryCardProps {
   items: CartItem[];
   subtotal: number;
-  shippingCost: number;
+  /** Null until the customer selects a shipping method. */
+  shippingCost: number | null;
   discount?: number;
   isPaying: boolean;
   className?: string;
@@ -23,7 +24,10 @@ export function CheckoutSummaryCard({
   isPaying,
   className,
 }: CheckoutSummaryCardProps) {
-  const total = subtotal - discount + shippingCost;
+  const total =
+    items.length === 0
+      ? 0
+      : Math.max(0, subtotal - discount + (shippingCost ?? 0));
 
   return (
     <aside
@@ -78,7 +82,11 @@ export function CheckoutSummaryCard({
         <div className="flex items-center justify-between gap-2">
           <span className="text-text-muted">هزینه ارسال</span>
           <span className="font-bold text-brand-primary tabular-nums">
-            {shippingCost === 0 ? "رایگان" : `${formatPrice(shippingCost)} تومان`}
+            {shippingCost === null
+              ? "پس از انتخاب روش ارسال"
+              : shippingCost === 0
+                ? "رایگان"
+                : `${formatPrice(shippingCost)} تومان`}
           </span>
         </div>
         <div className="mt-1 flex items-center justify-between gap-2 border-t border-brand-primary/12 pt-3.5">

@@ -1,7 +1,7 @@
 import { CheckIcon, CloseIcon } from "@/components/icons";
 import {
-  ORDER_STATUS_LABELS,
   ORDER_STATUS_TONES,
+  orderStatusLabel,
   buildOrderTimeline,
   formatOrderDate,
   type DemoOrder,
@@ -23,7 +23,7 @@ export function OrderStatusBadge({ order, className }: OrderStatusProps) {
         className,
       )}
     >
-      {ORDER_STATUS_LABELS[order.status]}
+      {orderStatusLabel(order, order.status)}
     </span>
   );
 }

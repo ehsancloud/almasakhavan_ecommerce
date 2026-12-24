@@ -27,10 +27,6 @@ import {
   saveAppliedCoupon,
   validateLiveCoupon,
 } from "@/lib/live-api";
-import {
-  getEffectiveShippingCost,
-  useShippingMethods,
-} from "@/lib/shipping/store";
 
 interface RecommendedProduct {
   id: string;
@@ -304,17 +300,10 @@ export function CartPageContent() {
     removeItem,
     clearCart,
   } = useCart();
-  const { activeMethods } = useShippingMethods();
 
-  // Same default checkout picks before an address is known: first active
-  // method without a province/city restriction, with its free threshold.
-  const defaultMethod =
-    activeMethods.find((m) => !m.allowedProvince && !m.allowedCity) ??
-    activeMethods[0] ??
-    null;
-  const shippingCost = defaultMethod
-    ? getEffectiveShippingCost(defaultMethod, subtotal)
-    : null;
+  // No default shipping method: the customer selects one at checkout,
+  // and only then is a shipping fee applied to the final price.
+  const shippingCost: number | null = null;
 
   // Live recommendations use the same base-variant (۵ کیلوگرم) pricing as
   // the catalog cards; the hardcoded list is the mock fallback only.
@@ -429,7 +418,7 @@ export function CartPageContent() {
   }, [subtotal, appliedCoupon?.code]);
 
   const couponDiscount = appliedCoupon?.discount ?? 0;
-  const effectiveShippingCost = appliedCoupon?.freeShipping ? 0 : shippingCost;
+  const effectiveShippingCost = shippingCost;
 
   return (
     <>
