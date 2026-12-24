@@ -528,8 +528,13 @@ export function buildOrderTimelineSteps(order: AdminOrder): AdminOrderTimelineEn
     },
     {
       step: 4,
-      title: "ارسال و تحویل به مشتری",
-      description: `تحویل مرسوله از طریق ${order.shippingMethod}.`,
+      // Pickup orders are never "sent": they become ready to pick up.
+      title: order.shippingMethod.includes("حضوری")
+        ? "آماده تحویل حضوری"
+        : "ارسال و تحویل به مشتری",
+      description: order.shippingMethod.includes("حضوری")
+        ? "سفارش آماده تحویل حضوری از فروشگاه است."
+        : `تحویل مرسوله از طریق ${order.shippingMethod}.`,
       at: rank >= 4 ? order.timelineDates.deliveredAt : null,
       done: rank >= 4,
     },

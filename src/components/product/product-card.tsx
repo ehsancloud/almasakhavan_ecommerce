@@ -20,6 +20,7 @@ import { cn } from "@/lib/cn";
 import { toPersianDigits } from "@/lib/format";
 import { IS_LIVE_API } from "@/config/env";
 import { fireLive, liveToggleWishlist } from "@/lib/live-mutations";
+import { dispatchFlyToCart } from "@/lib/fly-to-cart";
 
 export type ProductCardVariant = "elevated" | "outlined" | "flat";
 export type ProductCardLayout = "vertical" | "horizontal";
@@ -358,24 +359,6 @@ function CartMorphAction({
         )}
       >
         <Button
-          variant="primary"
-          size="icon-sm"
-          tabIndex={isExpanded ? 0 : -1}
-          aria-label="افزایش تعداد"
-          onClick={onIncrease}
-          className={cn(styles.stepBtnSize, "transition-transform duration-200 hover:scale-110 active:scale-90 motion-reduce:transition-none")}
-        >
-          <PlusIcon className="h-3 w-3" />
-        </Button>
-
-        <span
-          key={quantity}
-          className="min-w-[18px] text-center text-[13px] font-bold text-brand-dark tabular-nums animate-[qty-pop_220ms_cubic-bezier(0.34,1.56,0.64,1)] motion-reduce:animate-none"
-        >
-          {persianDigits ? toPersianDigits(quantity) : quantity}
-        </span>
-
-        <Button
           variant="ghost"
           size="icon-sm"
           tabIndex={isExpanded ? 0 : -1}
@@ -394,6 +377,24 @@ function CartMorphAction({
           ) : (
             <MinusIcon className="h-3 w-3" />
           )}
+        </Button>
+
+        <span
+          key={quantity}
+          className="min-w-[18px] text-center text-[13px] font-bold text-brand-dark tabular-nums animate-[qty-pop_220ms_cubic-bezier(0.34,1.56,0.64,1)] motion-reduce:animate-none"
+        >
+          {persianDigits ? toPersianDigits(quantity) : quantity}
+        </span>
+
+        <Button
+          variant="primary"
+          size="icon-sm"
+          tabIndex={isExpanded ? 0 : -1}
+          aria-label="افزایش تعداد"
+          onClick={onIncrease}
+          className={cn(styles.stepBtnSize, "transition-transform duration-200 hover:scale-110 active:scale-90 motion-reduce:transition-none")}
+        >
+          <PlusIcon className="h-3 w-3" />
         </Button>
       </div>
     </div>
@@ -486,6 +487,7 @@ export function ProductCard({
 
   const handleAddToCart = () => {
     if (!inStock || isAddingToCart) return;
+    dispatchFlyToCart();
     const next = activeQuantity + 1;
     if (quantity === undefined) {
       setInternalQuantity(next);
@@ -496,6 +498,7 @@ export function ProductCard({
 
   const handleIncrease = () => {
     if (!inStock || isAddingToCart) return;
+    dispatchFlyToCart();
     const next = activeQuantity + 1;
     if (quantity === undefined) {
       setInternalQuantity(next);

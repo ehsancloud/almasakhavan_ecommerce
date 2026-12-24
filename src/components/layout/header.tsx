@@ -3,10 +3,18 @@
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
+  BoxIcon,
   CartIcon,
   ChevronDownIcon,
+  ChevronLeftIcon,
+  CloseIcon,
+  FileTextIcon,
+  HomeIcon,
+  InfoIcon,
+  MenuIcon,
+  PhoneIcon,
   SearchIcon,
   TruckIcon,
   UserIcon,
@@ -250,23 +258,40 @@ export function Header({
               </div>
   );
 
-  const mobileCategories = (
-            <div className="flex flex-col gap-2 px-2 py-2">
-              <p className="px-2 text-[11px] font-bold text-text-muted">دسته‌بندی محصولات</p>
-              <div className="flex flex-wrap gap-1.5">
-                {categories.map((category) => (
-                  <Link
-                    key={category.id}
-                    href={category.href}
-                    tabIndex={isMenuOpen ? 0 : -1}
-                    onClick={closePanels}
-                    className="rounded-full bg-surface-light px-3 py-1.5 text-[11px] font-bold text-brand-dark transition-colors hover:bg-brand-light"
-                  >
-                    {category.title}
-                  </Link>
-                ))}
-              </div>
-            </div>
+  const navIconFor = (href: string) => {
+    const cls = "h-5 w-5 shrink-0";
+    if (href === "/") return <HomeIcon className={cls} />;
+    if (href === "/products") return <BoxIcon className={cls} />;
+    if (href === "/about") return <InfoIcon className={cls} />;
+    if (href === "/contact") return <PhoneIcon className={cls} />;
+    if (href === "/blog") return <FileTextIcon className={cls} />;
+    return <BoxIcon className={cls} />;
+  };
+
+  const mobileMenuRow = (
+    href: string,
+    label: string,
+    icon: ReactNode,
+    isActive = false,
+  ) => (
+    <Link
+      key={href + label}
+      href={href}
+      tabIndex={isMenuOpen ? 0 : -1}
+      onClick={closePanels}
+      className={cn(
+        "flex items-center gap-3 rounded-2xl px-4 py-3 text-sm transition-colors",
+        isActive
+          ? "bg-brand-dark font-bold text-white"
+          : "font-bold text-text-primary hover:bg-surface-light hover:text-brand-dark",
+      )}
+    >
+      {icon}
+      <span className="flex-1">{label}</span>
+      <ChevronLeftIcon
+        className={cn("h-4 w-4", isActive ? "text-white/80" : "text-text-muted")}
+      />
+    </Link>
   );
 
   return (
@@ -399,6 +424,7 @@ export function Header({
                 <button
                   type="button"
                   aria-label="سبد خرید"
+                  data-cart-target=""
                   onClick={onCartClick}
                   className={cn(
                     "relative flex shrink-0 cursor-pointer items-center justify-center rounded-full border border-border-subtle bg-white text-brand-dark transition-all duration-300 hover:bg-surface-light",
@@ -414,6 +440,7 @@ export function Header({
                 <Link
                   href={cartHref}
                   aria-label="سبد خرید"
+                  data-cart-target=""
                   className={cn(
                     "relative flex shrink-0 items-center justify-center rounded-full border border-border-subtle bg-white text-brand-dark transition-all duration-300 hover:bg-surface-light",
                     isScrolled ? "h-9 w-9" : "h-10 w-10",
@@ -466,25 +493,38 @@ export function Header({
           </div>
         </div>
 
-        {/* MOBILE_HEADER_PLACEHOLDER */}
+        {/* Mobile header: menu pill (start), centered logotype,
+            search + cart (end). When the menu opens the pill becomes
+            بستن ×, the search icon hides, and a search field appears
+            at the top of the menu panel instead. */}
         <div
           className={cn(
-            "pointer-events-auto flex items-center justify-between gap-2 rounded-full border px-3.5 transition-all duration-400 ease-[cubic-bezier(0.22,1,0.36,1)] sm:px-4 lg:hidden",
+            "pointer-events-auto relative flex items-center justify-between gap-2 rounded-full border px-3 transition-all duration-400 ease-[cubic-bezier(0.22,1,0.36,1)] sm:px-4 lg:hidden",
             isScrolled
               ? "border-brand-primary/10 bg-white/92 py-1.5 shadow-[0_14px_34px_-8px_rgba(23,70,21,0.16)] backdrop-blur-xl"
               : "border-transparent bg-white/95 py-2 shadow-[0_8px_24px_rgba(23,70,21,0.08)] backdrop-blur-md",
           )}
         >
-          <Link href="/" className="flex shrink-0 items-center gap-2 py-1">
-            <Image
-              src="/Logo.png"
-              alt=""
-              aria-hidden="true"
-              width={32}
-              height={32}
-              className="h-8 w-auto shrink-0 object-contain"
-              preload
-            />
+          <button
+            type="button"
+            aria-expanded={isMenuOpen}
+            aria-label={isMenuOpen ? "بستن منو" : "باز کردن منو"}
+            onClick={() => togglePanel("menu")}
+            className="flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-full bg-brand-dark px-4 text-sm font-bold text-white transition-colors hover:bg-brand-primary"
+          >
+            {isMenuOpen ? "بستن" : "منو"}
+            {isMenuOpen ? (
+              <CloseIcon className="h-4 w-4" />
+            ) : (
+              <MenuIcon className="h-4 w-4" />
+            )}
+          </button>
+
+          <Link
+            href="/"
+            aria-label="الماس اخوان — خانه"
+            className="absolute left-1/2 top-1/2 flex -translate-x-1/2 -translate-y-1/2 items-center"
+          >
             <Image
               src="/logotype.png"
               alt="الماس اخوان"
@@ -496,61 +536,44 @@ export function Header({
           </Link>
 
           <div className="flex items-center gap-1 sm:gap-1.5">
-            <Link
-              href={trackingHref}
-              aria-label="پیگیری سفارش"
-              className={cn(
-                "flex h-9 w-9 items-center justify-center rounded-full transition-colors",
-                activePath === trackingHref
-                  ? "bg-surface-light text-brand-dark"
-                  : "text-text-primary hover:bg-surface-light hover:text-brand-dark",
-              )}
-            >
-              <TruckIcon className="h-[18px] w-[18px]" />
-            </Link>
-
-            <button
-              type="button"
-              aria-label="جستجو"
-              aria-expanded={isSearchOpen}
-              onClick={() => togglePanel("search")}
-              className={cn(iconButtonClasses(isSearchOpen, "sm"), "cursor-pointer")}
-            >
-              <SearchIcon className="h-[19px] w-[19px]" />
-            </button>
-
-            {effectiveAccountHref ? (
-              <Link
-                href={effectiveAccountHref}
-                aria-label="حساب کاربری"
-                className="flex h-9 w-9 items-center justify-center rounded-full bg-surface-light text-brand-dark"
+            {!isMenuOpen && (
+              <button
+                type="button"
+                aria-label="جستجو"
+                aria-expanded={isSearchOpen}
+                onClick={() => togglePanel("search")}
+                className={cn(iconButtonClasses(isSearchOpen, "sm"), "cursor-pointer")}
               >
-                <UserIcon className="h-[18px] w-[18px]" />
-              </Link>
-            ) : (
-              <Link
-                href={loginHref}
-                aria-label="ورود / ثبت‌نام"
-                className="flex h-9 w-9 items-center justify-center rounded-full bg-brand-primary text-white transition-colors hover:bg-brand-dark"
-              >
-                <UserIcon className="h-[18px] w-[18px]" />
-              </Link>
+                <SearchIcon className="h-[19px] w-[19px]" />
+              </button>
             )}
 
-            <button
-              type="button"
-              aria-expanded={isMenuOpen}
-              aria-label={isMenuOpen ? "بستن منو" : "باز کردن منو"}
-              onClick={() => togglePanel("menu")}
-              className={cn(
-                "flex h-9 min-w-[62px] cursor-pointer items-center justify-center rounded-full px-3.5 text-sm font-bold text-white transition-colors",
-                isMenuOpen
-                  ? "bg-brand-primary hover:bg-brand-dark"
-                  : "bg-brand-dark hover:bg-brand-primary",
-              )}
-            >
-              {isMenuOpen ? "بستن" : "منو"}
-            </button>
+            {onCartClick ? (
+              <button
+                type="button"
+                aria-label="سبد خرید"
+                data-cart-target=""
+                onClick={onCartClick}
+                className="relative flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full bg-surface-light text-brand-dark transition-colors hover:bg-brand-light"
+              >
+                <CartIcon className="h-[18px] w-[18px]" />
+                <span className="absolute -end-1 -top-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-brand-primary px-1 text-[11px] font-bold text-white shadow-xs tabular-nums">
+                  {toPersianDigits(cartCount)}
+                </span>
+              </button>
+            ) : (
+              <Link
+                href={cartHref}
+                aria-label="سبد خرید"
+                data-cart-target=""
+                className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-surface-light text-brand-dark transition-colors hover:bg-brand-light"
+              >
+                <CartIcon className="h-[18px] w-[18px]" />
+                <span className="absolute -end-1 -top-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-brand-primary px-1 text-[11px] font-bold text-white shadow-xs tabular-nums">
+                  {toPersianDigits(cartCount)}
+                </span>
+              </Link>
+            )}
           </div>
         </div>
 
@@ -590,93 +613,114 @@ export function Header({
               : "pointer-events-none -translate-y-2 scale-[0.98] opacity-0",
           )}
         >
-          <div className="flex max-h-[calc(100vh-110px)] flex-col gap-1.5 overflow-y-auto rounded-[24px] border border-brand-primary/12 bg-white/98 p-3.5 shadow-[0_16px_38px_rgba(23,70,21,0.14)] backdrop-blur-md">
-            <nav aria-label="منوی موبایل" className="flex flex-col gap-1">
-              {navItems.map((item) => {
-                const isActive = activePath === item.href;
-                return (
-                  <span key={item.href} className="contents">
-                    {item.href === "/products" && mobileCategories}
-                  <Link
-                    href={item.href}
-                    tabIndex={isMenuOpen ? 0 : -1}
-                    onClick={closePanels}
-                    className={cn(
-                      "rounded-2xl px-4 py-2.5 text-sm transition-colors",
-                      isActive
-                        ? "bg-brand-dark font-bold text-white"
-                        : "text-text-primary hover:bg-surface-light hover:text-brand-dark",
-                    )}
-                  >
-                    {item.label}
-                  </Link>
-                  </span>
-                );
-              })}
-              {!navItems.some((item) => item.href === "/products") &&
-                mobileCategories}
+          <div className="flex max-h-[calc(100vh-110px)] flex-col gap-3 overflow-y-auto rounded-[24px] border border-brand-primary/12 bg-[#F7F8F2]/98 p-3 shadow-[0_16px_38px_rgba(23,70,21,0.14)] backdrop-blur-md">
+            <SearchBox
+              variant="inline"
+              placeholder="جستجو در محصولات؛ مثلاً برنج طارم"
+              onSubmit={onSearchSubmit}
+              onNavigate={closePanels}
+            />
+            <nav
+              aria-label="منوی موبایل"
+              className="flex flex-col gap-1 rounded-[20px] border border-border-subtle bg-white p-2"
+            >
+              {navItems.map((item) =>
+                mobileMenuRow(
+                  item.href,
+                  item.label,
+                  navIconFor(item.href),
+                  activePath === item.href,
+                ),
+              )}
             </nav>
 
-            <div className="mt-1 flex flex-col gap-1 border-t border-border-subtle pt-2.5">
-              <Link
-                href={cartHref}
-                tabIndex={isMenuOpen ? 0 : -1}
-                onClick={closePanels}
-                className="flex items-center justify-between rounded-2xl bg-surface-light px-4 py-2.5 text-sm font-bold text-brand-dark transition-colors hover:bg-brand-light"
-              >
-                <span className="flex items-center gap-2">
-                  <CartIcon className="h-4 w-4" />
-                  سبد خرید
-                </span>
-                <span className="flex h-6 min-w-6 items-center justify-center rounded-full bg-brand-primary px-1.5 text-xs text-white tabular-nums">
-                  {toPersianDigits(cartCount)}
-                </span>
-              </Link>
-
-              <Link
-                href={trackingHref}
-                tabIndex={isMenuOpen ? 0 : -1}
-                onClick={closePanels}
-                className="flex items-center gap-2 rounded-2xl px-4 py-2.5 text-sm font-bold text-text-primary transition-colors hover:bg-surface-light hover:text-brand-dark"
-              >
-                <TruckIcon className="h-4 w-4" />
-                پیگیری سفارش
-              </Link>
-
-              {adminPanelHref && (
+            <section className="rounded-[20px] border border-border-subtle bg-white p-3.5">
+              <h2 className="mb-2.5 text-[13px] font-bold text-brand-dark">
+                دسته‌بندی محصولات
+              </h2>
+              <div className="grid grid-cols-3 gap-2">
+                {categories.map((category) => (
+                  <Link
+                    key={category.id}
+                    href={category.href}
+                    tabIndex={isMenuOpen ? 0 : -1}
+                    onClick={closePanels}
+                    className="rounded-xl bg-surface-light px-2 py-2.5 text-center text-xs font-bold text-brand-dark transition-colors hover:bg-brand-light"
+                  >
+                    {category.title}
+                  </Link>
+                ))}
                 <Link
-                  href={adminPanelHref}
+                  href="/products"
                   tabIndex={isMenuOpen ? 0 : -1}
                   onClick={closePanels}
-                  className="flex items-center gap-2 rounded-2xl bg-surface-light px-4 py-2.5 text-sm font-bold text-brand-dark transition-colors hover:bg-brand-light"
+                  className="flex items-center justify-center gap-1 rounded-xl border border-border-subtle bg-white px-2 py-2.5 text-xs font-bold text-text-primary transition-colors hover:bg-surface-light hover:text-brand-dark"
                 >
-                  <UserIcon className="h-4 w-4" />
-                  پنل مدیریت
+                  همه دسته‌ها
+                  <ChevronLeftIcon className="h-3.5 w-3.5" />
                 </Link>
+              </div>
+            </section>
+
+            <section className="rounded-[20px] border border-border-subtle bg-white p-2">
+              <h2 className="px-3 pb-1 pt-2 text-[13px] font-bold text-brand-dark">
+                خدمات مشتریان
+              </h2>
+              {mobileMenuRow(
+                trackingHref,
+                "پیگیری سفارش",
+                <TruckIcon className="h-5 w-5 shrink-0" />,
+                activePath === trackingHref,
               )}
+              {adminPanelHref &&
+                mobileMenuRow(
+                  adminPanelHref,
+                  "پنل مدیریت",
+                  <UserIcon className="h-5 w-5 shrink-0" />,
+                )}
+              {effectiveAccountHref
+                ? mobileMenuRow(
+                    effectiveAccountHref,
+                    "حساب کاربری",
+                    <UserIcon className="h-5 w-5 shrink-0" />,
+                    activePath === effectiveAccountHref,
+                  )
+                : mobileMenuRow(
+                    loginHref,
+                    "ورود / ثبت‌نام",
+                    <UserIcon className="h-5 w-5 shrink-0" />,
+                    activePath === loginHref,
+                  )}
+            </section>
 
-              {effectiveAccountHref ? (
-                <Link
-                  href={effectiveAccountHref}
-                  tabIndex={isMenuOpen ? 0 : -1}
-                  onClick={closePanels}
-                  className="flex items-center gap-2 rounded-2xl px-4 py-2.5 text-sm font-bold text-text-primary transition-colors hover:bg-surface-light hover:text-brand-dark"
-                >
-                  <UserIcon className="h-4 w-4" />
-                  حساب کاربری
-                </Link>
-              ) : (
-                <Link
-                  href={loginHref}
-                  tabIndex={isMenuOpen ? 0 : -1}
-                  onClick={closePanels}
-                  className="flex items-center justify-center gap-2 rounded-2xl bg-brand-primary px-4 py-2.5 text-sm font-bold text-white transition-colors hover:bg-brand-dark"
-                >
-                  <UserIcon className="h-4 w-4" />
-                  ورود / ثبت‌نام
-                </Link>
-              )}
-            </div>
+            <Link
+              href="/products"
+              tabIndex={isMenuOpen ? 0 : -1}
+              onClick={closePanels}
+              className="flex items-center gap-3 overflow-hidden rounded-[20px] bg-brand-dark p-3.5 text-white transition-colors hover:bg-[#10320e]"
+            >
+              <span className="flex min-w-0 flex-1 flex-col gap-1">
+                <span className="text-[11px] font-bold text-brand-light">
+                  محصول پرفروش
+                </span>
+                <span className="truncate text-base font-bold">
+                  برنج طارم هاشمی
+                </span>
+                <span className="flex items-center gap-1 text-xs font-bold text-white/85">
+                  مشاهده جزئیات
+                  <ChevronLeftIcon className="h-3.5 w-3.5" />
+                </span>
+              </span>
+              <span className="relative h-20 w-24 shrink-0 overflow-hidden rounded-2xl bg-surface-light">
+                <Image
+                  src="/دسته بندی (1).png"
+                  alt="برنج طارم هاشمی"
+                  fill
+                  sizes="96px"
+                  className="object-contain p-1.5 mix-blend-multiply"
+                />
+              </span>
+            </Link>
           </div>
         </div>
       </div>

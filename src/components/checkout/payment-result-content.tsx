@@ -15,7 +15,7 @@ import {
 } from "@/data/checkout";
 import { useSiteContact } from "@/lib/site-contact";
 import { formatPrice, toPersianDigits } from "@/lib/format";
-import { getShippingMethod, saveLastOrder, useLastOrder, type OrderSnapshot } from "@/lib/order";
+import { saveLastOrder, shippingMethodLabel, useLastOrder, type OrderSnapshot } from "@/lib/order";
 import { markOrderPaid } from "@/lib/account-orders";
 import { IS_LIVE_API } from "@/config/env";
 import { clearLiveCart } from "@/lib/live-api";
@@ -49,13 +49,12 @@ function OrderCodeRow({ code }: { code: string }) {
 
 function ReceiptDetails({ order }: { order: OrderSnapshot }) {
   const gateway = PAYMENT_GATEWAYS.find((g) => g.id === order.gatewayId);
-  const shipping = getShippingMethod(order.shippingMethodId);
   const rows: [string, string][] = [
     ["تاریخ ثبت", formatOrderDate(order.createdAt)],
     ["گیرنده", `${order.customer.firstName} ${order.customer.lastName}`],
     ["شماره تماس", toPersianDigits(order.customer.mobile)],
     ["آدرس", `${order.customer.province}، ${order.customer.city} — ${order.customer.address}`],
-    ["نوع ارسال", `${order.shippingMethodTitle ?? shipping.title} (${shipping.eta})`],
+    ["نوع ارسال", shippingMethodLabel(order)],
     ["درگاه پرداخت", gateway?.title ?? "—"],
     ["مبلغ سفارش", `${formatPrice(order.total)} تومان`],
   ];

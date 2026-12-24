@@ -65,7 +65,6 @@ import { IS_LIVE_API } from "@/config/env";
 import {
   fetchLiveWallet,
   loadAppliedCoupon,
-  lookupPostalCode,
   placeLiveOrder,
   previewLiveCheckout,
   saveAppliedCoupon,
@@ -172,15 +171,16 @@ export function CheckoutPageContent() {
     !user && canonicalMobile ? findUnifiedCustomerByMobile(canonicalMobile) : null;
   const requiresOtp = !user && !otpVerified;
 
-  // Read live active shipping methods from the shared settings store (D04 / A07).
+  // No default shipping method: nothing is selected (and no shipping fee
+  // is applied to the total) until the customer picks one. A selection
+  // that becomes unavailable for the entered address counts as unselected.
   const selectedMethod =
     shippingMethods.find((m) => m.id === shippingId && isShippingAvailable(m, values)) ??
-    shippingMethods.find((m) => isShippingAvailable(m, values)) ??
-    shippingMethods[0] ??
     null;
   const shippingCost = selectedMethod
     ? getEffectiveShippingCost(selectedMethod, subtotal)
-    : 0;
+    : null;
+  const [shippingError, setShippingError] = useState<string | null>(null);
 
   // Live mode: server reprices the cart (preview) and validates coupons.
   const [livePreview, setLivePreview] = useState<CheckoutPreview | null>(null);
@@ -194,11 +194,6 @@ export function CheckoutPageContent() {
   const [paymentMethod, setPaymentMethod] = useState<"ONLINE" | "WALLET">("ONLINE");
   const [walletBalance, setWalletBalance] = useState<number | null>(null);
   const [walletLoading, setWalletLoading] = useState(true);
-
-  // Postal-code lookup autofill (soft: never blocks checkout, never fakes data).
-  const [postalResult, setPostalResult] = useState<{
-    code: string; ok: boolean; message: string;
-  } | null>(null);
 
   const liveItems = items
     .filter((item) => item.variantId)
@@ -255,65 +250,12 @@ export function CheckoutPageContent() {
     }
   }
 
-  // Debounced postal lookup: a valid 10-digit code (Persian digits normalized)
-  // autofills province/city (and address only when empty); 404/501 and any
-  // other failure just show a manual-entry hint. Fields stay editable.
-  const postalDigits = toEnglishDigits(values.postalCode).replace(/\D/g, "");
-  useEffect(() => {
-    if (!IS_LIVE_API || postalDigits.length !== 10) return;
-    let cancelled = false;
-    const timer = setTimeout(() => {
-      lookupPostalCode(postalDigits)
-        .then((result) => {
-          if (cancelled) return;
-          if (result.ok) {
-            setDraft((prev) => ({
-              ...prev,
-              province:
-                result.province && (IRAN_PROVINCES as readonly string[]).includes(result.province)
-                  ? result.province
-                  : prev.province,
-              city: result.city || prev.city,
-              address: prev.address ?? (values.address || result.address),
-            }));
-            setErrors((prev) => ({
-              ...prev, province: undefined, city: undefined,
-            }));
-            setPostalResult({
-              code: postalDigits, ok: true,
-              message: "نشانی بر اساس کد پستی تکمیل شد؛ در صورت نیاز آن را ویرایش کنید.",
-            });
-          } else {
-            setPostalResult({ code: postalDigits, ok: false, message: result.message });
-          }
-        })
-        .catch(() => {
-          if (!cancelled) {
-            setPostalResult({
-              code: postalDigits, ok: false,
-              message: "استعلام کد پستی انجام نشد؛ نشانی را دستی وارد کنید.",
-            });
-          }
-        });
-    }, 600);
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-    };
-    // values.address is read once at lookup time on purpose.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [postalDigits]);
-
-  const postalMessage =
-    postalDigits.length !== 10
-      ? null
-      : postalResult?.code === postalDigits
-        ? postalResult.message
-        : "در حال استعلام کد پستی…";
-  const postalOk = postalResult?.code === postalDigits && postalResult.ok;
-
   const displaySubtotal = livePreview?.subtotal ?? subtotal;
-  const displayShipping = livePreview?.shippingCost ?? shippingCost;
+  // Shipping joins the total only after the customer selects a method;
+  // a stale preview from a previous selection must not re-apply it.
+  const displayShipping = selectedMethod
+    ? (livePreview?.shippingCost ?? shippingCost)
+    : null;
   const displayDiscount = livePreview?.discount ?? 0;
 
   const handleApplyCoupon = async () => {
@@ -358,7 +300,7 @@ export function CheckoutPageContent() {
     saveAppliedCoupon(null);
   };
 
-  const displayTotal = displaySubtotal + displayShipping - displayDiscount;
+  const displayTotal = displaySubtotal + (displayShipping ?? 0) - displayDiscount;
   const walletInsufficient =
     walletBalance !== null && walletBalance < displayTotal;
 
@@ -447,7 +389,15 @@ export function CheckoutPageContent() {
     }
 
     if (!selectedMethod) {
-      setSubmitError("در حال حاضر روش ارسال فعالی برای این نشانی موجود نیست.");
+      const message =
+        shippingMethods.length === 0
+          ? "در حال حاضر روش ارسال فعالی برای این نشانی موجود نیست."
+          : "لطفاً ابتدا یک روش ارسال انتخاب کنید؛ هزینه ارسال پس از انتخاب به مبلغ نهایی اضافه می‌شود.";
+      setShippingError(message);
+      setSubmitError(message);
+      document
+        .getElementById("checkout-shipping")
+        ?.scrollIntoView({ behavior: "smooth", block: "center" });
       return;
     }
 
@@ -481,9 +431,7 @@ export function CheckoutPageContent() {
           shippingMethodId: selectedMethod.id,
           // Total shown to the customer (server preview when available);
           // backend 409s on mismatch instead of overcharging silently.
-          expectedTotal:
-            livePreview?.total ??
-            displaySubtotal + displayShipping - displayDiscount,
+          expectedTotal: livePreview?.total ?? displayTotal,
           address: {
             province: values.province,
             city: values.city,
@@ -500,7 +448,7 @@ export function CheckoutPageContent() {
           createdAt: new Date().toISOString(),
           items,
           subtotal: displaySubtotal,
-          shippingCost: displayShipping,
+          shippingCost: displayShipping ?? 0,
           total: result.total,
           shippingMethodId: selectedMethod.id,
           shippingMethodTitle: selectedMethod.title,
@@ -548,8 +496,8 @@ export function CheckoutPageContent() {
       createdAt: new Date().toISOString(),
       items,
       subtotal,
-      shippingCost,
-      total: subtotal + shippingCost,
+      shippingCost: shippingCost ?? 0,
+      total: subtotal + (shippingCost ?? 0),
       shippingMethodId: selectedMethod.id,
       shippingMethodTitle: selectedMethod.title,
       gatewayId,
@@ -588,7 +536,7 @@ export function CheckoutPageContent() {
       })),
       subtotal,
       discount: 0,
-      shippingCost,
+      shippingCost: shippingCost ?? 0,
       total: order.total,
       timelineDates: {
         submittedAt: order.createdAt,
@@ -708,15 +656,7 @@ export function CheckoutPageContent() {
                     <TextField id="checkout-postalCode" label="کدپستی" required inputMode="numeric" dir="ltr"
                       maxLength={10} autoComplete="postal-code"
                       value={values.postalCode} onChange={(e) => update("postalCode", e.target.value)} error={errors.postalCode}
-                      hint="کدپستی ۱۰ رقمی بدون خط تیره؛ با وارد کردن آن، استان و شهر به‌صورت خودکار تکمیل می‌شود." />
-                    {postalMessage && (
-                      <p
-                        role="status"
-                        className={`text-[11px] font-bold ${postalOk ? "text-brand-dark" : "text-text-muted"}`}
-                      >
-                        {postalMessage}
-                      </p>
-                    )}
+                      hint="کدپستی ۱۰ رقمی بدون خط تیره را دستی وارد کنید." />
                   </div>
                   <TextAreaField id="checkout-address" label="آدرس کامل" required rows={3} autoComplete="street-address"
                     className="sm:col-span-2" placeholder="خیابان، کوچه، پلاک، واحد"
@@ -727,7 +667,17 @@ export function CheckoutPageContent() {
               </SectionCard>
 
               <SectionCard step={3} icon={<TruckIcon className="h-4 w-4" />} title="نوع ارسال">
-                <div role="radiogroup" aria-label="نوع ارسال" className="flex flex-col gap-2.5">
+                <div id="checkout-shipping" role="radiogroup" aria-label="نوع ارسال" className="flex flex-col gap-2.5">
+                  {!selectedMethod && shippingMethods.length > 0 && (
+                    <p className="rounded-2xl bg-surface-light px-4 py-3 text-xs font-bold text-brand-dark">
+                      یک روش ارسال انتخاب کنید تا هزینه ارسال به مبلغ نهایی اضافه شود.
+                    </p>
+                  )}
+                  {shippingError && !selectedMethod && (
+                    <p role="alert" className="rounded-2xl bg-rose-soft px-4 py-3 text-xs font-bold text-rose-text">
+                      {shippingError}
+                    </p>
+                  )}
                   {shippingMethods.length === 0 ? (
                     <p className="rounded-2xl bg-warning-soft px-4 py-3 text-xs font-bold text-warning-text">
                       هیچ روش ارسال فعالی در تنظیمات سایت تعریف نشده است.
@@ -745,7 +695,11 @@ export function CheckoutPageContent() {
                             value={method.id}
                             disabled={!available}
                             checked={selectedMethod?.id === method.id}
-                            onChange={() => setShippingId(method.id)}
+                            onChange={() => {
+                              setShippingId(method.id);
+                              setShippingError(null);
+                              setSubmitError(null);
+                            }}
                           />
                           <RadioDot />
                           <span className="flex min-w-0 flex-1 flex-col gap-0.5">

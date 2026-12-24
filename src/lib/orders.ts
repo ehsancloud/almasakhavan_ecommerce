@@ -46,6 +46,45 @@ export const ORDER_STATUS_TONES: Record<OrderStatus, string> = {
   cancelled: "bg-rose-soft text-rose-text",
 };
 
+
+/**
+ * In-person pickup ("تحویل حضوری از فروشگاه") is a shipping method like any
+ * other, but its wording differs: the order is never "sent" — it becomes
+ * ready to pick up. Detection uses the method name snapshot stored on the
+ * order, so renaming the method in admin to anything containing «حضوری»
+ * keeps the wording correct.
+ */
+export function isPickupOrder(
+  order: Pick<DemoOrder, "shippingMethodId" | "shippingMethodTitle">,
+): boolean {
+  return (
+    order.shippingMethodId === ("pickup" as OrderSnapshot["shippingMethodId"]) ||
+    (order.shippingMethodTitle ?? "").includes("حضوری")
+  );
+}
+
+export function orderStatusLabel(
+  order: Pick<DemoOrder, "shippingMethodId" | "shippingMethodTitle">,
+  status: OrderStatus,
+): string {
+  if (status === "shipped" && isPickupOrder(order)) return "آماده تحویل حضوری";
+  if (status === "delivered" && isPickupOrder(order)) return "تحویل گرفته شد";
+  return ORDER_STATUS_LABELS[status];
+}
+
+export function orderStatusHint(
+  order: Pick<DemoOrder, "shippingMethodId" | "shippingMethodTitle">,
+  status: OrderStatus,
+): string {
+  if (status === "shipped" && isPickupOrder(order)) {
+    return "سفارش شما آماده تحویل حضوری از فروشگاه است؛ با هماهنگی قبلی مراجعه کنید.";
+  }
+  if (status === "delivered" && isPickupOrder(order)) {
+    return "سفارش به‌صورت حضوری تحویل گرفته شد.";
+  }
+  return ORDER_STATUS_HINTS[status];
+}
+
 export interface OrderEvent {
   status: OrderStatus;
   /** ISO date-time when the order entered this status. */
@@ -70,6 +109,8 @@ export interface DemoOrder {
   shippingCost: number;
   total: number;
   shippingMethodId: OrderSnapshot["shippingMethodId"];
+  /** Snapshot of the chosen method's name (live orders); drives pickup wording. */
+  shippingMethodTitle?: string;
   gatewayId: OrderSnapshot["gatewayId"];
   recipient: {
     firstName: string;
@@ -225,7 +266,7 @@ export function buildOrderTimeline(order: DemoOrder) {
     const event = order.history.find((entry) => entry.status === status);
     return {
       status,
-      label: ORDER_STATUS_LABELS[status],
+      label: orderStatusLabel(order, status),
       at: event?.at ?? null,
       done: status === order.status || index < currentIndex,
       current: status === order.status,
@@ -272,6 +313,7 @@ export function snapshotToDemoOrder(
     shippingCost: snapshot.shippingCost,
     total: snapshot.total,
     shippingMethodId: shipping.id,
+    shippingMethodTitle: snapshot.shippingMethodTitle ?? shipping.title,
     gatewayId: snapshot.gatewayId,
     recipient: {
       firstName: snapshot.customer.firstName,

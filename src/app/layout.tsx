@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import localFont from "next/font/local";
 import { CartProvider } from "@/context/cart-context";
 import { OfflineBanner } from "@/components/layout/offline-banner";
+import { FlyToCartOverlay } from "@/components/cart/fly-to-cart-overlay";
 import { SITE_URL } from "@/data/site";
 import "./globals.css";
 
@@ -58,6 +59,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
         <CartProvider>
           {children}
           <OfflineBanner />
+          <FlyToCartOverlay />
         </CartProvider>
       </body>
     </html>

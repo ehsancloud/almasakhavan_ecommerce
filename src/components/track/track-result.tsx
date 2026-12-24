@@ -2,10 +2,10 @@ import Image from "next/image";
 import { OrderStatusBadge, OrderStatusStepper } from "@/components/orders/order-status-stepper";
 import { BoxIcon, ClockIcon, TruckIcon } from "@/components/icons";
 import { Button } from "@/components/ui/button";
-import { getShippingMethod } from "@/lib/order";
+import { shippingMethodLabel } from "@/lib/order";
 import { formatPrice, toPersianDigits } from "@/lib/format";
 import {
-  ORDER_STATUS_HINTS,
+  orderStatusHint,
   formatOrderDateTime,
   orderItemCount,
   type DemoOrder,
@@ -18,7 +18,6 @@ interface TrackResultProps {
 
 /** Successful tracking lookup: status stepper + safe order details (no recipient PII). */
 export function TrackResult({ order, onReset }: TrackResultProps) {
-  const shipping = getShippingMethod(order.shippingMethodId);
   const lastEvent = order.history[order.history.length - 1];
 
   return (
@@ -37,7 +36,7 @@ export function TrackResult({ order, onReset }: TrackResultProps) {
           </span>
           <OrderStatusBadge order={order} />
         </div>
-        <p className="text-[11px] leading-6 text-text-muted">{ORDER_STATUS_HINTS[order.status]}</p>
+        <p className="text-[11px] leading-6 text-text-muted">{orderStatusHint(order, order.status)}</p>
       </div>
 
       <div className="rounded-2xl border border-border-subtle bg-background/50 p-4">
@@ -47,7 +46,7 @@ export function TrackResult({ order, onReset }: TrackResultProps) {
       <dl className="flex flex-col divide-y divide-border-subtle rounded-2xl border border-border-subtle text-xs">
         <Row label="تاریخ ثبت" value={formatOrderDateTime(order.createdAt)} />
         <Row label="تعداد اقلام" value={`${toPersianDigits(orderItemCount(order))} قلم`} />
-        <Row label="روش ارسال" value={`${shipping.title} (${shipping.eta})`} />
+        <Row label="روش ارسال" value={shippingMethodLabel(order)} />
         <Row label="مبلغ کل" value={`${formatPrice(order.total)} تومان`} />
       </dl>
 

@@ -104,6 +104,22 @@ export function getShippingMethod(id: string): ShippingMethodRecord {
   );
 }
 
+/**
+ * Display label for an order's delivery method. The name snapshot stored
+ * on the order wins: live orders carry the real backend method id, which
+ * the local shipping store cannot resolve — falling back to it showed
+ * "پست پیشتاز" for every order, including in-person pickup. The mock
+ * title+ETA form is only for orders without a snapshot.
+ */
+export function shippingMethodLabel(order: {
+  shippingMethodId: string;
+  shippingMethodTitle?: string;
+}): string {
+  if (order.shippingMethodTitle) return order.shippingMethodTitle;
+  const shipping = getShippingMethod(order.shippingMethodId);
+  return `${shipping.title} (${shipping.eta})`;
+}
+
 /* ---------- last-order storage (localStorage) ---------- */
 
 const ORDER_KEY = "almasakhavan_last_order_v1";
