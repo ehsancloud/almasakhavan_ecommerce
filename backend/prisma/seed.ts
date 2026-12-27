@@ -48,9 +48,15 @@ async function main(): Promise<void> {
   // Admins (one per role) — DEV passwords, change immediately in production.
   const adminPassword = process.env.SEED_ADMIN_PASSWORD ?? 'Admin@12345';
   const passwordHash = await argon2.hash(adminPassword, { type: argon2.argon2id });
+  const normalizeAdminMobile = (raw?: string) => {
+    let d = (raw ?? '').replace(/[۰-۹]/g, (c) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(c))).replace(/[^0-9]/g, '');
+    if (d.startsWith('0098')) d = '0' + d.slice(4);
+    else if (d.startsWith('98')) d = '0' + d.slice(2);
+    return /^09[0-9]{9}$/.test(d) ? d : '09120000001';
+  };
   const admins = MINIMAL
     ? [{
-        mobile: process.env.SEED_ADMIN_MOBILE || '09120000001',
+        mobile: normalizeAdminMobile(process.env.SEED_ADMIN_MOBILE),
         email: process.env.SEED_ADMIN_EMAIL || 'admin@almasakhavan.ir',
         fullName: 'مدیر کل', role: 'SUPER_ADMIN',
       }]
@@ -67,7 +73,14 @@ async function main(): Promise<void> {
         mobile: admin.mobile, email: admin.email, fullName: admin.fullName,
         passwordHash, type: 'ADMIN', roleId: roleRows.get(admin.role),
       },
-      update: { fullName: admin.fullName, email: admin.email, roleId: roleRows.get(admin.role) },
+      // Minimal (production) seed is also the recovery path: if this mobile
+      // was registered as a customer first, promote it back to admin and
+      // reset the password from SEED_ADMIN_PASSWORD. Demo seed stays gentle.
+      update: MINIMAL
+        ? { fullName: admin.fullName, email: admin.email, roleId: roleRows.get(admin.role),
+            type: 'ADMIN', status: 'ACTIVE', deletedAt: null, passwordHash,
+            failedLogins: 0, lockedUntil: null }
+        : { fullName: admin.fullName, email: admin.email, roleId: roleRows.get(admin.role) },
     });
   }
 

@@ -89,7 +89,26 @@ case "$SITE_URL_NORM" in https://*) COOKIE_SECURE=true; APP_ENV=production ;;
 ADMIN_EMAIL_V="${ADMIN_EMAIL:-}"
 [ -n "$ADMIN_EMAIL_V" ] || ADMIN_EMAIL_V="$(ask 'Admin email' 'admin@almasakhavan.ir')"
 ADMIN_MOBILE_V="${ADMIN_MOBILE:-}"
-[ -n "$ADMIN_MOBILE_V" ] || ADMIN_MOBILE_V="$(ask 'Admin mobile for OTP SMS (optional, 09xxxxxxxxx)' '')"
+# Admin login is password + mandatory SMS OTP, so the mobile is required.
+while true; do
+  [ -n "$ADMIN_MOBILE_V" ] || ADMIN_MOBILE_V="$(ask 'Admin mobile for OTP SMS (09xxxxxxxxx, required)' '')"
+  ADMIN_MOBILE_V="$(printf '%s' "$ADMIN_MOBILE_V" | tr -cd '0-9+')"
+  case "$ADMIN_MOBILE_V" in
+    +98*) ADMIN_MOBILE_V="0${ADMIN_MOBILE_V#+98}" ;;
+    0098*) ADMIN_MOBILE_V="0${ADMIN_MOBILE_V#0098}" ;;
+    98*) ADMIN_MOBILE_V="0${ADMIN_MOBILE_V#98}" ;;
+  esac
+  case "$ADMIN_MOBILE_V" in
+    09?????????) [ "${#ADMIN_MOBILE_V}" -eq 11 ] && break ;;
+  esac
+  if [ "$YES" -eq 1 ]; then
+    echo "    WARNING: ADMIN_MOBILE missing/invalid — admin OTP will go to a placeholder number. Set ADMIN_MOBILE and re-run setup --force." >&2
+    ADMIN_MOBILE_V=""
+    break
+  fi
+  echo "    Enter a valid Iranian mobile (09xxxxxxxxx) — admin OTP SMS goes there." >&2
+  ADMIN_MOBILE_V=""
+done
 
 ADMIN_PASSWORD_V="${ADMIN_PASSWORD:-}"
 GENERATED_ADMIN_PW=0

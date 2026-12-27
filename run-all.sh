@@ -258,6 +258,16 @@ wait_infra
 log "Applying pending Prisma migrations"
 (cd "$BACKEND" && npm run prisma:deploy)
 
+# Recovery: env files may exist while the seed never ran (first run died
+# before seeding, e.g. DB auth). No admin row = raw install -> minimal seed.
+if [ "$SEED" -eq 0 ]; then
+  ADMIN_COUNT="$(cd "$BACKEND" && docker compose exec -T postgres psql -U almas -d almas -tAc "select count(*) from users where type='ADMIN' and deleted_at is null" 2>/dev/null | tr -d '[:space:]')"
+  if [ "$ADMIN_COUNT" = "0" ]; then
+    info "No admin account in database yet — running minimal seed."
+    SEED=1; SEED_MODE_V="minimal"
+  fi
+fi
+
 if [ "$SEED" -eq 1 ]; then
   log "Seeding database ($SEED_MODE_V)"
   (cd "$BACKEND" && SEED_MODE="$SEED_MODE_V" npm run db:seed)
