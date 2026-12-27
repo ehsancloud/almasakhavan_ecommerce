@@ -8,6 +8,7 @@ node_modules/
 .next/
 dist/
 coverage/
+*.tsbuildinfo
 .turbo/
 __pycache__/
 # runtime
@@ -15,8 +16,10 @@ __pycache__/
 *.pid
 .run-all-state
 dashboard-db-audit.log
-uploads/
-storage/
+/uploads/
+/storage/
+backend/uploads/
+backend/storage/
 # misc
 live-api.bundle
 *.tar.gz
