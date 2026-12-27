@@ -924,13 +924,14 @@ export class AdminService {
         if (!url) continue;
         const key = this.storage.keyFromUrl(url);
         if (!key) continue;
-        const [productImages, banners, blogPosts, categories] = await Promise.all([
+        const [productImages, banners, blogPosts, categories, descriptionImages] = await Promise.all([
           this.prisma.productImage.count({ where: { OR: [{ url }, { thumbUrl: url }] } }),
+          this.prisma.product.count({ where: { descriptionImage: url } }),
           this.prisma.banner.count({ where: { imageUrl: url } }),
           this.prisma.blogPost.count({ where: { featuredImage: url } }),
           this.prisma.category.count({ where: { imageUrl: url } }),
         ]);
-        if (productImages + banners + blogPosts + categories === 0) {
+        if (productImages + banners + blogPosts + categories + descriptionImages === 0) {
           await this.storage.delete(key);
         }
       }

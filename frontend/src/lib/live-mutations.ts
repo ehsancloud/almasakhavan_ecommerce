@@ -308,7 +308,15 @@ export async function syncLiveProductImages(
     const matchIndex =
       byId >= 0
         ? byId
-        : unmatchedPrevious.findIndex((row) => row.url === item.url);
+        : unmatchedPrevious.findIndex(
+            // Canonical compare: created rows come back normalized
+            // (/media/<key>) while desired still holds the raw upload
+            // url (http://localhost:9000/almas-akhavan/<key>). Exact
+            // string match missed, so sync deleted every inline-seeded
+            // image (storage cleanup removed the objects) and re-added
+            // rows pointing at deleted files.
+            (row) => resolveMediaUrl(row.url) === resolveMediaUrl(item.url),
+          );
     if (matchIndex >= 0) {
       const [row] = unmatchedPrevious.splice(matchIndex, 1);
       if (row.id) matchedIdByIndex.set(index, row.id);
