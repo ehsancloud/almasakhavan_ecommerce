@@ -2349,7 +2349,9 @@ export async function liveToggleWishlist(
   next: boolean,
 ): Promise<void> {
   const productId = await resolveLiveProductId(slugOrId);
-  if (!productId) return;
+  // Throw instead of silently succeeding: callers (merge pruning,
+  // heart revert) must know the product does not exist.
+  if (!productId) throw new Error("FAVORITE_PRODUCT_NOT_FOUND");
   if (next) {
     await apiRequest("/api/v1/me/wishlist", {
       method: "POST",
@@ -2363,15 +2365,15 @@ export async function liveToggleWishlist(
 }
 
 export async function fetchLiveWishlistSlugs(): Promise<string[]> {
-  try {
-    const res = await apiRequest<unknown>("/api/v1/me/wishlist");
-    return asArray(res).map((item) => {
+  // No catch-to-empty: a failed fetch must abort the merge, not make
+  // every local pick look local-only and resurrect stale slugs.
+  const res = await apiRequest<unknown>("/api/v1/me/wishlist");
+  return asArray(res)
+    .map((item) => {
       const product = (item.product as Json) ?? {};
       return str(product.slug, str(item.productId));
-    });
-  } catch {
-    return [];
-  }
+    })
+    .filter((slug) => slug.length > 0);
 }
 
 export interface LiveAddress {

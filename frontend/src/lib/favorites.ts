@@ -13,6 +13,11 @@
  *   revert + report on failure instead of lying.
  * - On login, local guest favorites merge into the account wishlist
  *   (union; local-only items are pushed up), then local mirrors server.
+ * - Storage is owner-tagged: favorites left by another account on this
+ *   browser never merge into (or show for) the next account, and logout
+ *   clears the account list. Legacy plain-array storage reads as guest.
+ * - Slugs whose product no longer exists are pruned during merge, so a
+ *   stale slug from an older install cannot inflate the badge count.
  */
 import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
 import { IS_LIVE_API } from "@/config/env";
@@ -25,22 +30,49 @@ import {
 const STORAGE_KEY = "almasakhavan_favorites_v1";
 const EVENT = "almasakhavan:favorites";
 
-function readSlugs(): string[] {
-  if (typeof window === "undefined") return [];
+const GUEST_OWNER = "guest";
+
+interface FavoritesStore {
+  owner: string;
+  slugs: string[];
+}
+
+function cleanSlugs(value: unknown): string[] {
+  return Array.isArray(value)
+    ? [...new Set(value.filter((v): v is string => typeof v === "string" && v.length > 0))]
+    : [];
+}
+
+function readStore(): FavoritesStore {
+  if (typeof window === "undefined") return { owner: GUEST_OWNER, slugs: [] };
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     const parsed = raw ? (JSON.parse(raw) as unknown) : [];
-    return Array.isArray(parsed)
-      ? parsed.filter((v): v is string => typeof v === "string" && v.length > 0)
-      : [];
+    // Legacy format: plain slug array = guest picks.
+    if (Array.isArray(parsed)) return { owner: GUEST_OWNER, slugs: cleanSlugs(parsed) };
+    if (parsed && typeof parsed === "object") {
+      const record = parsed as { owner?: unknown; slugs?: unknown };
+      return {
+        owner: typeof record.owner === "string" && record.owner ? record.owner : GUEST_OWNER,
+        slugs: cleanSlugs(record.slugs),
+      };
+    }
+    return { owner: GUEST_OWNER, slugs: [] };
   } catch {
-    return [];
+    return { owner: GUEST_OWNER, slugs: [] };
   }
 }
 
-function writeSlugs(slugs: string[]): void {
+function readSlugs(): string[] {
+  return readStore().slugs;
+}
+
+function writeSlugs(slugs: string[], owner: string = readStore().owner): void {
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(slugs));
+    window.localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({ owner, slugs: cleanSlugs(slugs) }),
+    );
   } catch {
     // Storage full/blocked: in-memory event still updates this tab.
   }
@@ -81,21 +113,30 @@ async function mergeWithServer(userId: string): Promise<void> {
   if (mergeInFlight) return mergeInFlight;
   mergeInFlight = (async () => {
     const serverSlugs = await fetchLiveWishlistSlugs();
-    const localSlugs = readSlugs();
+    const store = readStore();
+    // Another account's leftovers on this browser are not this user's
+    // picks: discard them instead of merging (pre-faved bug).
+    const localSlugs =
+      store.owner === GUEST_OWNER || store.owner === userId ? store.slugs : [];
     const localOnly = localSlugs.filter((slug) => !serverSlugs.includes(slug));
-    // Push guest favorites into the account; failures keep them local
-    // (they retry on the next login merge).
+    // Push guest favorites into the account. A slug whose product no
+    // longer exists (stale pick from an older install sharing this
+    // origin) is pruned so it cannot inflate the count forever; other
+    // failures keep the pick local for the next login merge.
     const pushed: string[] = [];
+    const keptLocalOnly: string[] = [];
     for (const slug of localOnly) {
       try {
         await liveToggleWishlist(slug, true);
         pushed.push(slug);
-      } catch {
-        // keep local-only
+      } catch (error) {
+        if (!(error instanceof Error) || error.message !== "FAVORITE_PRODUCT_NOT_FOUND") {
+          keptLocalOnly.push(slug);
+        }
       }
     }
-    const union = [...new Set([...serverSlugs, ...pushed, ...localOnly])];
-    writeSlugs(union);
+    const union = [...new Set([...serverSlugs, ...pushed, ...keptLocalOnly])];
+    writeSlugs(union, userId);
     mergedForUserId = userId;
   })().finally(() => {
     mergeInFlight = null;
@@ -116,7 +157,7 @@ export interface FavoritesState {
 
 export function useFavorites(): FavoritesState {
   const slugs = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
-  const { user } = useAuth();
+  const { user, ready } = useAuth();
 
   // Merge guest favorites into the account wishlist once per login.
   useEffect(() => {
@@ -124,11 +165,20 @@ export function useFavorites(): FavoritesState {
     void mergeWithServer(user.id).catch(() => {});
   }, [user]);
 
+  // Logout: an account's favorites must not linger as guest picks.
+  useEffect(() => {
+    if (!ready || user) return;
+    if (readStore().owner !== GUEST_OWNER) writeSlugs([], GUEST_OWNER);
+  }, [ready, user]);
+
   const toggleFavorite = useCallback(
     async (slug: string): Promise<boolean> => {
       const current = readSlugs();
       const next = !current.includes(slug);
-      writeSlugs(next ? [slug, ...current] : current.filter((s) => s !== slug));
+      writeSlugs(
+        next ? [slug, ...current] : current.filter((s) => s !== slug),
+        user?.id ?? GUEST_OWNER,
+      );
       if (IS_LIVE_API && user) {
         try {
           await liveToggleWishlist(slug, next);
@@ -137,6 +187,7 @@ export function useFavorites(): FavoritesState {
           const after = readSlugs();
           writeSlugs(
             next ? after.filter((s) => s !== slug) : [slug, ...after],
+            user.id,
           );
           throw error;
         }

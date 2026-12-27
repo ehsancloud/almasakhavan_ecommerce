@@ -309,7 +309,7 @@ export class CustomerController {
   @Get('me/dashboard')
   async dashboard(@CurrentUser() user: AuthUser) {
     const [wishlistCount, orderCount, activeOrders] = await Promise.all([
-      this.prisma.wishlistItem.count({ where: { userId: user.id } }),
+      this.prisma.wishlistItem.count({ where: { userId: user.id, product: { deletedAt: null } } }),
       this.prisma.order.count({ where: { userId: user.id, deletedAt: null } }),
       this.prisma.order.findMany({
         where: { userId: user.id, deletedAt: null, status: { in: ['PENDING_REVIEW', 'PAID', 'PROCESSING', 'SHIPPED'] } },
@@ -401,7 +401,8 @@ export class CustomerController {
   @Get('me/wishlist')
   async wishlist(@CurrentUser() user: AuthUser) {
     const items = await this.prisma.wishlistItem.findMany({
-      where: { userId: user.id },
+      // Deleted products must not count or render as favorites.
+      where: { userId: user.id, product: { deletedAt: null } },
       include: { product: { include: { variants: { where: { deletedAt: null } }, images: { orderBy: { sortOrder: 'asc' as const } }, category: true, specs: true, faqs: true, reviews: { where: { status: 'APPROVED' as const, deletedAt: null }, select: { rating: true } } } } },
       orderBy: { createdAt: 'desc' },
     });
