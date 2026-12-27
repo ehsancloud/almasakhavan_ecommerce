@@ -1,0 +1,52 @@
+# Production override — always use together with docker-compose.yml:
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+#
+# Differences from local dev:
+# - API bound to localhost only (put Caddy/Nginx HTTPS in front of it)
+# - Postgres/Redis/MinIO ports are NOT published to the internet
+# - Credentials and public URLs come from .env (set strong values there)
+# Requires Docker Compose v2.24+ for the !override tag.
+services:
+  api:
+    ports: !override
+      - "127.0.0.1:3001:3001"
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: ${DATABASE_URL}
+      REDIS_URL: redis://redis:6379
+      STORAGE_DRIVER: s3
+      S3_ENDPOINT: http://minio:9000
+      S3_PUBLIC_URL: ${S3_PUBLIC_URL}
+      PAYMENT_CALLBACK_URL: ${PAYMENT_CALLBACK_URL}
+
+  postgres:
+    ports: !override []
+    environment:
+      POSTGRES_DB: almas
+      POSTGRES_USER: almas
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+
+  redis:
+    ports: !override []
+
+  minio:
+    # Localhost only, so a reverse proxy on this server can serve /media/*
+    # if S3_PUBLIC_URL points at the API domain. Remove this port entirely
+    # if you use external S3/CDN for public files.
+    ports: !override
+      - "127.0.0.1:9000:9000"
+    environment:
+      MINIO_ROOT_USER: ${S3_ACCESS_KEY:?set S3_ACCESS_KEY in .env}
+      MINIO_ROOT_PASSWORD: ${S3_SECRET_KEY:?set S3_SECRET_KEY in .env}
+
+  minio-init:
+    entrypoint: >
+      /bin/sh -c "
+      mc alias set local http://minio:9000 $$S3_ACCESS_KEY $$S3_SECRET_KEY &&
+      mc mb --ignore-existing local/$$S3_BUCKET &&
+      mc anonymous set download local/$$S3_BUCKET
+      "
+    environment:
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:?set S3_ACCESS_KEY in .env}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:?set S3_SECRET_KEY in .env}
+      S3_BUCKET: ${S3_BUCKET:-almas-akhavan}

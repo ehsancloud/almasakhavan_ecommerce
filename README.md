@@ -1,67 +1,93 @@
-# فروشگاه برنج و پنل‌های مدیریت «الماس اخوان»
+# Almas Akhavan — full project
 
-پروژه‌ی فرانت‌اند Next.js (`16.5.1`، React `19.3.1`، Tailwind CSS `4.3.3`، TypeScript strict) شامل سه بخش:
-- **فروشگاه اصلی** (`/`, `/products`, `/cart`, `/checkout`, `/wholesale`, `/blog`, `/account`)
-- **پنل مدیریت سایت** (`/admin` — مستندات نقش‌ها در [src/app/admin/README.md](src/app/admin/README.md))
-- **پنل مدیریت حضوری** (`/in-store` — مستندات در [src/app/in-store/README.md](src/app/in-store/README.md))
+Organized on RubikPC at `/home/ru-bic/muse/almas-akhavan/` so backend and frontend never mix:
 
----
+```
+almas-akhavan/
+├── backend/    NestJS + Fastify + Prisma API (own package.json, .env, node_modules)
+├── frontend/   Next.js storefront (own package.json, .env.local, node_modules)
+├── setup.log   timestamped setup/test log (watch live: tail -f setup.log)
+└── README.md   this file
+```
 
-## ۱. اجرا در حالت Mock و Live
+## Ports
+- Backend API: http://localhost:3001  (health: /health, docs: /docs, API base: /api/v1)
+- Frontend:    http://localhost:3000
 
-۱. فایل `.env.example` را به `.env.local` کپی کنید:
+## Node
+Uses Rubik's existing nvm Node v24.19.0. In a fresh shell as the `muse` user:
+`export PATH=/home/ru-bic/.nvm/versions/node/v24.19.0/bin:$PATH`
+(Rubik's own shell already has nvm set up.)
+
+## Run backend
 ```bash
-cp .env.example .env.local
+cd /home/ru-bic/muse/almas-akhavan/backend
+npm ci
+npx prisma validate && npx prisma generate
+npm run build && npm run lint && npm test
+npm start            # node dist/main.js on port 3001
 ```
-۲. اجرای محلی در حالت **Mock** (پیش‌فرض، بدون نیاز به بک‌اند):
+Full database stack (PostgreSQL/Redis/MinIO) via `docker compose up -d` in backend/
+— requires Docker access. See backend/docs/SETUP.md for local + production setup.
+Backend `.env` already exists with generated dev-only secrets (chmod 600). Do not commit it.
+
+## Run frontend
 ```bash
-NEXT_PUBLIC_API_MODE=mock npm run dev
+cd /home/ru-bic/muse/almas-akhavan/frontend
+npm ci
+npm run build
+npm start            # Next.js production server on port 3000
+# or: npm run dev    # development server
 ```
-۳. اتصال به بک‌اند **Live**:
-```bash
-NEXT_PUBLIC_API_MODE=live \
-NEXT_PUBLIC_API_BASE_URL=https://api.almasakhavan.ir \
-NEXT_PUBLIC_MEDIA_BASE_URL=https://cdn.almasakhavan.ir \
-NEXT_PUBLIC_SMS_MODE=live \
-npm run build && npm run start
-```
+Frontend is wired to the live backend API in live mode (mock fallback intact);
+see frontend/WIRING-NOTES.md.
 
-> در حالت `live`، آداپتورهای Mock به دلیل `dynamic import` در `src/api/index.ts` وارد باندل اصلی نمی‌شوند.
+## Test results
+Updated at the end of setup — see setup.log for the full timestamped record.
 
----
+### Results on RubikPC (2026-12-20)
+- Node: v24.19.0 / npm 12.2.3 (Rubik's existing nvm install, reused)
+- Backend: npm ci OK; prisma validate OK; prisma generate OK; build OK; lint OK;
+  tests 3 files / 42 passed; smoke-boot /health 200 (status ok), /docs 200, stopped cleanly.
+- Frontend: NOT YET TESTED. `git clone` from the PC timed out after 120s (partial .git only,
+  no checkout). Fallback: clone elsewhere and transfer a tarball, then npm ci / lint / build /
+  smoke-boot on port 3000.
+- Docker: `docker ps` as muse = permission denied (muse not in docker group), so the full
+  PostgreSQL/Redis/MinIO integration test is pending: `sudo usermod -aG docker muse`.
 
-## ۲. ساختار پوشه‌های معماری
+### Frontend update (2026-12-20, supersedes the NOT YET TESTED note above)
+- Transferred as a 47M tarball from Muse machine after Rubik approved; commit 1236bcc,
+  .git history preserved, partial clone removed. .env.local created (mock mode,
+  NEXT_PUBLIC_API_BASE_URL=http://localhost:3001). Frontend code unchanged, not wired to API.
+- npm ci exit 0 (351 packages added, 0 vulnerabilities; eslint peer-dependency warnings only,
+  no install-script blocking observed).
+- lint exit 0. build exit 0.
+- Smoke-boot: home page HTTP 200 (fa RTL), server stopped, port 3000 free.
+- Docker PostgreSQL/Redis/MinIO integration still pending docker-group access.
 
-```text
-src/
-  config/         env.ts (اعتبارسنجی محیطی)، app.ts (ثابت‌های قابل override)، routes.ts
-  domain/         types/ (DTOها و PaginatedResponse)، enums/، labels/ (برچسب فارسی + رنگ Badge)، validators/
-  api/            client.ts (/api/v1 + Idempotency-Key + AbortController + 401/403)،
-                  errors.ts (ApiError + field_errors + دیکشنری فارسی)، endpoints.ts، monitoring.ts،
-                  mappers/ (DTO ↔ Model: تومان صحیح، ISO UTC، موبایل 09xxxxxxxxx)،
-                  services/ (رابط ۲۰ ماژول)، adapters/live/، adapters/mock/، index.ts
-  mocks/          مرز داده‌ی Mock (فقط توسط adapters/mock import می‌شود)
-  hooks/queries/  useApiQuery، useApiMutation (ابطال کش)، useDebouncedValue
-  lib/            آداپتورهای واکنشی فعلی (useSyncExternalStore) و facadeهای سازگار عقب‌رو
-```
+## Running now (full-auth setup)
+- Frontend: http://localhost:3000 (LIVE mode, wired to backend API; branch muse/live-api)
+- Backend API docs: http://localhost:3001/docs — health http://localhost:3001/health
+- Admin login: admin@almasakhavan.ir, password in backend/.env as SEED_ADMIN_PASSWORD; OTP codes print in backend.log (console SMS dev mode)
+- Infra (Docker, loopback only): Postgres 127.0.0.1:5432, Redis 6379, MinIO 9000/9001 using pgsty/minio + pgsty/mc fork images (official MinIO images were removed)
+- Stop servers: kill $(cat backend.pid frontend.pid) from this folder; stop infra: cd backend && docker compose down
 
----
+## Live API wiring (2026-12-20)
+- Frontend branch muse/live-api (local commit, not pushed) wires storefront,
+  customer OTP auth, cart/checkout, admin login/dashboard/products/orders and
+  POS dashboard KPIs to the backend when NEXT_PUBLIC_API_MODE=live.
+- .env.local is set to live; changing mode needs npm run build + restart
+  (NEXT_PUBLIC_* are build-time). Mock mode remains the fallback.
+- Full wired-vs-mock inventory: frontend/WIRING-NOTES.md.
+- Verified: lint 0, build 0, home/products/login/admin-login/in-store 200,
+  customer + admin OTP flows with CORS for http://localhost:3000, checkout
+  preview + test order #10001 created reaching the payment step.
 
-## ۳. راهنمای قدم‌به‌قدم افزودن ماژول / Endpoint جدید
-
-1. **مدل و Enum:** تایپ‌های DTO (`snake_case`) و مدل دامنه را به `src/domain/types/index.ts` و `src/domain/enums/index.ts` (و برچسب فارسی را به `src/domain/labels/index.ts`) اضافه کنید.
-2. **Endpoint:** مسیر `/api/v1/...` را در `src/api/endpoints.ts` ثبت کنید.
-3. **Mapper:** توابع تبدیل DTO ↔ Model را در `src/api/mappers/index.ts` (تومان صحیح، تاریخ ISO UTC، موبایل نرمال‌شده) بنویسید.
-4. **قرارداد سرویس:** رابط ماژول را به `ServiceRegistry` در `src/api/services/index.ts` اضافه کنید.
-5. **پیاده‌سازی Mock و Live:** هم‌زمان متد را در `src/api/adapters/live/index.ts` (با `apiRequest`) و `src/api/adapters/mock/index.ts` (از `src/mocks`) پیاده کنید تا TypeScript تطابق قرارداد را تضمین کند.
-6. **استفاده در UI:** از `getServices()` همراه با `useApiQuery` / `useApiMutation` و `mapApiFieldErrors` در فرم‌ها استفاده کنید.
-
----
-
-## ۴. دستورات بررسی کیفیت
-
-```bash
-npm run lint          # بررسی ESLint
-npm run build         # بیلد تولید و تولید تایپ‌های Next.js
-npx tsc --noEmit      # بررسی تایپ‌چک کامل
-```
+## Deep-test fix pass (fix2, 2026-12-20)
+- Backend fixes live on :3001 (tests 53/53); frontend `muse/live-api` commit
+  `f4f9edd` running on :3000 (not pushed). Auth middleware redirects unauth
+  /admin /in-store /account to login (307); unknown blog slug is a real 404.
+- Full per-item status: DEEP-TEST.md "Fix status — final".
+- Backend zip rebuilt with SmsLog migration + fix2 tests. Note: base
+  docker-compose.yml still uses dead official minio/minio + minio/mc images
+  (local override uses pgsty forks) — unchanged, separate decision.

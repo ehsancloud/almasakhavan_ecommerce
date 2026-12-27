@@ -1,0 +1,15 @@
+# Local-only override: keep dev infra on loopback, never exposed on LAN.
+services:
+  postgres:
+    ports: !override
+      - "127.0.0.1:5432:5432"
+  redis:
+    ports: !override
+      - "127.0.0.1:6379:6379"
+  minio:
+    image: pgsty/minio:latest
+    ports: !override
+      - "127.0.0.1:9000:9000"
+      - "127.0.0.1:9001:9001"
+  minio-init:
+    image: pgsty/mc:latest
