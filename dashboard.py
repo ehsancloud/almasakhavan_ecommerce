@@ -691,11 +691,20 @@ class Probes:
 
     def _probe_git(self):
         git = {}
-        base = ["git", "-c", f"safe.directory={FRONTEND}", "-C", str(FRONTEND)]
+        # Monorepo: .git at project root covers frontend+backend+TUI.
+        # Legacy layout: .git inside frontend/ only.
+        repo = ROOT if (ROOT / ".git").exists() else FRONTEND
+        git["monorepo"] = repo == ROOT
+        base = ["git", "-c", f"safe.directory={repo}", "-C", str(repo)]
         rc, branch = run(base + ["branch", "--show-current"])
         git["branch"] = branch.strip() or "?"
         rc, status = run(base + ["status", "--porcelain"])
-        git["dirty"] = len([l for l in status.splitlines() if l.strip()])
+        paths = [l[3:].strip().strip('"') for l in status.splitlines() if l.strip()]
+        git["dirty"] = len(paths)
+        if git["monorepo"]:
+            git["dirty_frontend"] = sum(1 for x in paths if x.startswith("frontend/"))
+            git["dirty_backend"] = sum(1 for x in paths if x.startswith("backend/"))
+            git["dirty_root"] = git["dirty"] - git["dirty_frontend"] - git["dirty_backend"]
         rc, counts = run(base + ["rev-list", "--left-right", "--count", "HEAD...@{upstream}"])
         parts = counts.split()
         if rc == 0 and len(parts) == 2:
@@ -822,9 +831,16 @@ def overview_lines(probes):
         extra = ""
         if "ahead" in git:
             extra = f" · ahead {git['ahead']} / behind {git['behind']} vs upstream"
-        lines.append((f"  frontend git: branch {git.get('branch', '?')} · "
-                      f"{git.get('dirty', 0)} dirty file(s){extra}", None))
-    lines.append(("  backend git:  none yet (the open follow-up)", None))
+        if git.get("monorepo"):
+            lines.append((f"  git (monorepo): branch {git.get('branch', '?')} · "
+                          f"{git.get('dirty', 0)} dirty file(s) "
+                          f"(frontend {git.get('dirty_frontend', 0)} · "
+                          f"backend {git.get('dirty_backend', 0)} · "
+                          f"root {git.get('dirty_root', 0)}){extra}", None))
+        else:
+            lines.append((f"  frontend git: branch {git.get('branch', '?')} · "
+                          f"{git.get('dirty', 0)} dirty file(s){extra}", None))
+            lines.append(("  backend git:  none yet (the open follow-up)", None))
 
     # Latest dev OTPs — full management lives in the OTP tab (key 6).
     otps = parse_otps(limit=20)
@@ -2054,11 +2070,16 @@ class Dashboard:
                 [("mode ", "dim"), (state["mode"], "lime"),
                  (" · API ", "dim"), (api_mode, "cyan"),
                  (" · NODE_ENV ", "dim"), (node_env, "yellow")],
-                [("frontend git ", "dim"),
-                 (git.get("branch", "?"), "teal"),
-                 (f" · {git.get('dirty', 0)} dirty", "white")],
-                [("backend git ", "dim"), ("none yet", "yellow"),
-                 (" (open follow-up)", "dim")],
+                ([("git ", "dim"), (git.get("branch", "?"), "teal"),
+                  (f" · {git.get('dirty', 0)} dirty", "white")]
+                 if git.get("monorepo") else
+                 [("frontend git ", "dim"), (git.get("branch", "?"), "teal"),
+                  (f" · {git.get('dirty', 0)} dirty", "white")]),
+                ([("monorepo ", "dim"),
+                  (f"front {git.get('dirty_frontend', 0)} · back {git.get('dirty_backend', 0)} · root {git.get('dirty_root', 0)}", "white")]
+                 if git.get("monorepo") else
+                 [("backend git ", "dim"), ("none yet", "yellow"),
+                  (" (open follow-up)", "dim")]),
                 [("probes ", "dim"), (d.get("updated") or "-", "white"),
                  (" · refresh 2s", "dim")],
             ]

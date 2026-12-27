@@ -29,7 +29,7 @@ const modam = localFont({
 
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
-  icons: { icon: "/brand/logo.png", apple: "/brand/logo.png" },
+  icons: { icon: [{ url: "/favicon.ico", sizes: "any" }, { url: "/icon.png", type: "image/png", sizes: "512x512" }], apple: [{ url: "/apple-icon.png", sizes: "180x180", type: "image/png" }] },
   title: {
     default: "الماس اخوان | طعم اصیل برنج ایرانی",
     template: "%s | الماس اخوان",
