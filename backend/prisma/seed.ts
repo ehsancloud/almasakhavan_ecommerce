@@ -5,8 +5,14 @@ import { SEED_BLOG_POSTS } from './blog-content';
 
 const prisma = new PrismaClient();
 
+// SEED_MODE=minimal (first-run/production): admin + roles, categories,
+// shipping, settings/templates, home-section skeleton. No demo products,
+// blog, banners, coupons, parties or demo customer — admin fills real data.
+// Default (demo) keeps the full sample catalogue for local development.
+const MINIMAL = process.env.SEED_MODE === 'minimal';
+
 async function main(): Promise<void> {
-  console.log('Seeding Almas Akhavan…');
+  console.log(MINIMAL ? 'Seeding Almas Akhavan (minimal, production)…' : 'Seeding Almas Akhavan (demo)…');
 
   // Roles + permissions
   const permissionRows = new Map<string, string>();
@@ -42,12 +48,18 @@ async function main(): Promise<void> {
   // Admins (one per role) — DEV passwords, change immediately in production.
   const adminPassword = process.env.SEED_ADMIN_PASSWORD ?? 'Admin@12345';
   const passwordHash = await argon2.hash(adminPassword, { type: argon2.argon2id });
-  const admins = [
+  const admins = MINIMAL
+    ? [{
+        mobile: process.env.SEED_ADMIN_MOBILE || '09120000001',
+        email: process.env.SEED_ADMIN_EMAIL || 'admin@almasakhavan.ir',
+        fullName: 'مدیر کل', role: 'SUPER_ADMIN',
+      }]
+    : [
     { mobile: '09120000001', email: 'admin@almasakhavan.ir', fullName: 'مدیر کل', role: 'SUPER_ADMIN' },
     { mobile: '09120000002', email: 'author@almasakhavan.ir', fullName: 'نویسنده سایت', role: 'AUTHOR' },
     { mobile: '09120000003', email: 'support@almasakhavan.ir', fullName: 'پشتیبان', role: 'SUPPORT' },
     { mobile: '09120000004', email: 'pos@almasakhavan.ir', fullName: 'مدیر حضوری', role: 'POS_MANAGER' },
-  ];
+      ];
   for (const admin of admins) {
     await prisma.user.upsert({
       where: { mobile: admin.mobile },
@@ -55,7 +67,7 @@ async function main(): Promise<void> {
         mobile: admin.mobile, email: admin.email, fullName: admin.fullName,
         passwordHash, type: 'ADMIN', roleId: roleRows.get(admin.role),
       },
-      update: { fullName: admin.fullName, roleId: roleRows.get(admin.role) },
+      update: { fullName: admin.fullName, email: admin.email, roleId: roleRows.get(admin.role) },
     });
   }
 
@@ -72,6 +84,7 @@ async function main(): Promise<void> {
     categories.set(def.slug, row.id);
   }
 
+  if (!MINIMAL) {
   // Products with 1/5/10 kg variants (realistic placeholder prices, Toman per 5kg base)
   const productDefs = [
     { name: 'برنج طارم هاشمی', slug: 'tarom-hashemi', category: 'rice', grade: 'GRADE_1' as const, base5kg: 1250000, compare5kg: 1450000, badges: ['BEST_SELLER', 'SPECIAL_DISCOUNT'], },
@@ -150,6 +163,8 @@ async function main(): Promise<void> {
     });
   }
 
+  } // end demo products
+
   // Shipping methods (admin-managed)
   const shippingDefs = [
     { name: 'پست پیشتاز', baseCost: 80000n, freeShippingThreshold: 2000000n, deliveryTimeText: '۳ تا ۵ روز کاری', sortOrder: 0, isPickup: false },
@@ -206,24 +221,39 @@ async function main(): Promise<void> {
     ['display.productsPerPage', 12, 'display'],
     ['display.showRatings', true, 'display'],
   ];
+  const minimalSettingKeys = new Set([
+    'siteTitle', 'storeName', 'homeTitle', 'shortDescription',
+    'pos.invoicePrefix', 'pos.invoiceFooter', 'pos.showPhoneOnInvoice',
+    'pos.showAddressOnInvoice', 'pos.chequeReminderDays', 'pos.currency',
+    'display.productsPerPage', 'display.showRatings',
+  ]);
   for (const [key, value, group] of settings) {
+    if (MINIMAL && !minimalSettingKeys.has(key)) continue;
     await prisma.siteSetting.upsert({
       where: { key }, create: { key, value: value as never, group }, update: { group },
     });
   }
   await prisma.smsSetting.upsert({
     where: { singletonKey: 'default' },
-    create: {
-      singletonKey: 'default', provider: 'faraz', lineNumber: '90008361',
-      otpPatternCode: 'ybLWi0mcW8', baseUrl: 'https://api.iranpayamak.com', numberFormat: 'english',
-    },
+    create: MINIMAL
+      ? {
+          singletonKey: 'default',
+          provider: process.env.FARAZSMS_API_KEY ? 'faraz' : 'console',
+          lineNumber: process.env.FARAZSMS_LINE_NUMBER || null,
+          otpPatternCode: process.env.FARAZSMS_OTP_PATTERN_CODE || null,
+          baseUrl: 'https://api.iranpayamak.com', numberFormat: 'english',
+        }
+      : {
+          singletonKey: 'default', provider: 'faraz', lineNumber: '90008361',
+          otpPatternCode: 'ybLWi0mcW8', baseUrl: 'https://api.iranpayamak.com', numberFormat: 'english',
+        },
     update: {}, // never overwrite admin-entered key/settings on reseed
   });
-  for (const [platform, url] of [
+  for (const [platform, url] of (MINIMAL ? [] : [
     ['instagram', 'https://instagram.com/almasakhavan'],
     ['telegram', 'https://t.me/almasakhavan'],
     ['whatsapp', 'https://wa.me/989120000001'],
-  ] as const) {
+  ]) as ReadonlyArray<readonly [string, string]>) {
     await prisma.socialLink.upsert({
       where: { platform }, create: { platform, url }, update: { url },
     });
@@ -235,7 +265,7 @@ async function main(): Promise<void> {
     { question: 'خرید عمده چطور انجام می‌شود؟', answer: 'از صفحه خرید عمده درخواست ثبت کنید؛ همکاران ما تماس می‌گیرند.' },
     { question: 'امکان مرجوعی وجود دارد؟', answer: 'در صورت باز نشدن بسته‌بندی، تا ۷ روز امکان مرجوعی وجود دارد.' },
   ];
-  for (const [i, faq] of faqs.entries()) {
+  for (const [i, faq] of (MINIMAL ? [] : faqs).entries()) {
     const existing = await prisma.faq.findFirst({ where: { question: faq.question } });
     if (!existing) await prisma.faq.create({ data: { ...faq, sortOrder: i } });
   }
@@ -244,7 +274,7 @@ async function main(): Promise<void> {
     { title: 'خرید عمده برنج', imageUrl: '/images/banners/wholesale.jpg', placement: 'products-page-first-slot', buttonText: 'ثبت درخواست عمده', buttonLink: '/wholesale' },
     { title: 'ارسال رایگان سفارش‌های بالای ۲ میلیون تومان', imageUrl: '/images/banners/shipping.jpg', placement: 'products-page-bottom', buttonText: 'شروع خرید', buttonLink: '/products' },
   ];
-  for (const [i, banner] of banners.entries()) {
+  for (const [i, banner] of (MINIMAL ? [] : banners).entries()) {
     const existing = await prisma.banner.findFirst({ where: { title: banner.title } });
     if (!existing) await prisma.banner.create({ data: { ...banner, status: 'ACTIVE', sortOrder: i } });
   }
@@ -257,18 +287,19 @@ async function main(): Promise<void> {
       where: { key: section.key }, create: { ...section, sortOrder: i }, update: { title: section.title, sortOrder: i },
     });
   }
-  for (const block of [
+  for (const block of (MINIMAL ? [] : [
     { page: 'home', sectionKey: 'hero', title: 'الماس اخوان', subtitle: 'برنج ایرانی اصل', body: 'مستقیم از شالیزارهای شمال تا سفره شما.' },
     { page: 'home', sectionKey: 'store-intro', title: 'درباره فروشگاه', body: 'الماس اخوان در اراک، عرضه‌کننده برنج ایرانی به صورت خرده و عمده است.' },
     { page: 'home', sectionKey: 'advantages', title: 'چرا الماس اخوان؟', body: 'کیفیت تضمینی، قیمت منصفانه، ارسال سریع.' },
     { page: 'about', sectionKey: 'main', title: 'درباره ما', body: 'داستان الماس اخوان از اراک آغاز شد…' },
-  ]) {
+  ])) {
     await prisma.pageContentBlock.upsert({
       where: { page_sectionKey: { page: block.page, sectionKey: block.sectionKey } },
       create: block, update: { title: block.title },
     });
   }
 
+  if (!MINIMAL) {
   // Blog
   const blogCats = [
     { name: 'آموزش نگهداری برنج', slug: 'storage' }, { name: 'نکات خرید برنج', slug: 'buying-guide' },
@@ -337,12 +368,16 @@ async function main(): Promise<void> {
     update: {},
   });
 
+  } // end demo content
+
   // Sequence counters start after demo numbers
   for (const [key, value] of [['order', 10000], ['ticket', 200], ['sales-invoice', 1000], ['purchase', 200], ['payment-doc', 300]] as const) {
     await prisma.sequenceCounter.upsert({ where: { key }, create: { key, value }, update: {} });
   }
 
-  console.log('Seed complete. Admin login (dev): admin@almasakhavan.ir / SEED_ADMIN_PASSWORD (default Admin@12345) + SMS code (console adapter logs it).');
+  console.log(MINIMAL
+    ? `Seed complete (minimal). Admin: ${process.env.SEED_ADMIN_EMAIL || 'admin@almasakhavan.ir'} — password from setup, plus SMS OTP.`
+    : 'Seed complete. Admin login (dev): admin@almasakhavan.ir / SEED_ADMIN_PASSWORD (default Admin@12345) + SMS code (console adapter logs it).');
 }
 
 main()

@@ -10,8 +10,8 @@ services:
       NODE_ENV: production
       PORT: 3001
       HOST: 0.0.0.0
-      DATABASE_URL: postgresql://almas:almas@postgres:5432/almas?schema=public
-      REDIS_URL: redis://redis:6379
+      DATABASE_URL: postgresql://almas:${POSTGRES_PASSWORD:-almas}@postgres:5432/almas?schema=public
+      REDIS_URL: redis://:${REDIS_PASSWORD:-}@redis:6379
       STORAGE_DRIVER: s3
       S3_ENDPOINT: http://minio:9000
       S3_PUBLIC_URL: http://localhost:9000/almas-akhavan
@@ -34,7 +34,7 @@ services:
     environment:
       POSTGRES_DB: almas
       POSTGRES_USER: almas
-      POSTGRES_PASSWORD: almas
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-almas}
     ports:
       - "5432:5432"
     volumes:
@@ -48,13 +48,18 @@ services:
   redis:
     image: redis:7-alpine
     restart: unless-stopped
-    command: ["redis-server", "--appendonly", "yes"]
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+    command: >
+      sh -c 'if [ -n "$$REDIS_PASSWORD" ]; then
+      exec redis-server --appendonly yes --requirepass "$$REDIS_PASSWORD";
+      else exec redis-server --appendonly yes; fi'
     ports:
       - "6379:6379"
     volumes:
       - redis_data:/data
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ["CMD-SHELL", "if [ -n \"$$REDIS_PASSWORD\" ]; then redis-cli -a \"$$REDIS_PASSWORD\" ping; else redis-cli ping; fi | grep -q PONG"]
       interval: 5s
       timeout: 3s
       retries: 20
@@ -64,8 +69,8 @@ services:
     restart: unless-stopped
     command: server /data --console-address ":9001"
     environment:
-      MINIO_ROOT_USER: minioadmin
-      MINIO_ROOT_PASSWORD: minioadmin
+      MINIO_ROOT_USER: ${S3_ACCESS_KEY:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${S3_SECRET_KEY:-minioadmin}
     ports:
       - "9000:9000"
       - "9001:9001"
@@ -79,17 +84,22 @@ services:
 
   # One-shot: creates the upload bucket so S3 uploads work on first run.
   # Anonymous download matches S3_PUBLIC_URL (public product/banner images);
-  # this Compose file is for local development — tighten for production.
+  # Credentials come from backend/.env (setup.sh generates them); the
+  # :-defaults only keep an existing local dev stack working unchanged.
   minio-init:
     image: minio/mc:latest
     depends_on:
       minio:
         condition: service_healthy
+    environment:
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:-minioadmin}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:-minioadmin}
+      S3_BUCKET: ${S3_BUCKET:-almas-akhavan}
     entrypoint: >
       /bin/sh -c "
-      mc alias set local http://minio:9000 minioadmin minioadmin &&
-      mc mb --ignore-existing local/almas-akhavan &&
-      mc anonymous set download local/almas-akhavan
+      mc alias set local http://minio:9000 $$S3_ACCESS_KEY $$S3_SECRET_KEY &&
+      mc mb --ignore-existing local/$$S3_BUCKET &&
+      mc anonymous set download local/$$S3_BUCKET
       "
 
 volumes:

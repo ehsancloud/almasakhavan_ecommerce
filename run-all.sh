@@ -22,7 +22,16 @@
 #                             (hot reload), still with the dashboard.
 #   ./run-all.sh --no-dashboard
 #                             production mode, no dashboard (plain foreground)
-#   ./run-all.sh --seed       also run the database seed (first setup only)
+#   ./run-all.sh --seed       also run the MINIMAL seed: admin, categories,
+#                             shipping, settings — no demo content
+#   ./run-all.sh --seed-demo  full demo seed (sample products/blog/…)
+#   ./run-all.sh --setup      run the first-run wizard (setup.sh) first:
+#                             asks site URL/admin/optional SMS+payment,
+#                             generates all secrets + env files.
+#                             Also runs automatically when env files are
+#                             missing, and the minimal seed then runs too.
+#   ./run-all.sh --yes        non-interactive setup (defaults + env vars
+#                             SITE_URL/ADMIN_EMAIL/…; see ./setup.sh --help)
 #   ./run-all.sh --down       stop Docker infra too when you Ctrl+C
 #   ./run-all.sh --check      report status only; install/start nothing
 #   ./run-all.sh --share      also start share-proxy.mjs on :8080 bound to
@@ -43,6 +52,10 @@ BACKEND="$ROOT/backend"
 FRONTEND="$ROOT/frontend"
 MODE="prod"
 SEED=0
+SEED_MODE_V=""
+SETUP=0
+YES=0
+FIRST_RUN=0
 DOWN=0
 CHECK=0
 DASHBOARD=1
@@ -52,14 +65,17 @@ for arg in "$@"; do
   case "$arg" in
     --prod)         MODE="prod" ;;
     --dev)          MODE="dev" ;;
-    --seed)         SEED=1 ;;
+    --seed)         SEED=1; SEED_MODE_V="minimal" ;;
+    --seed-demo)    SEED=1; SEED_MODE_V="demo" ;;
+    --setup)        SETUP=1 ;;
+    --yes|-y)       YES=1 ;;
     --down)         DOWN=1 ;;
     --check)        CHECK=1 ;;
     --dashboard)    DASHBOARD=1 ;;
     --no-dashboard) DASHBOARD=0 ;;
     --share)        SHARE=1 ;;
     -h|--help)
-      sed -n '2,39p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+      sed -n '2,48p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
     *)
@@ -81,7 +97,11 @@ if ! command -v node >/dev/null 2>&1; then
     if [ -x "$d/node" ]; then PATH="$d:$PATH"; break; fi
   done
 fi
-command -v node >/dev/null 2>&1 || die "node not found. Install Node (nvm) first."
+command -v node >/dev/null 2>&1 || die "node not found. Install Node 22+ first, e.g.:
+    curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.1/install.sh | bash
+    nvm install 22"
+NODE_MAJOR="$(node -p 'process.versions.node.split(".")[0]')"
+[ "$NODE_MAJOR" -ge 22 ] || die "Node $(node --version) is too old — this project needs Node >= 22 (nvm install 22)."
 command -v npm  >/dev/null 2>&1 || die "npm not found."
 command -v curl >/dev/null 2>&1 || die "curl not found."
 
@@ -170,8 +190,8 @@ if [ "$CHECK" -eq 1 ]; then
   info "node: $(node --version)  npm: $(npm --version)"
   if deps_needed "$BACKEND";  then info "backend deps:  NEED install"; else info "backend deps:  installed, current"; fi
   if deps_needed "$FRONTEND"; then info "frontend deps: NEED install"; else info "frontend deps: installed, current"; fi
-  [ -f "$BACKEND/.env" ]        && info "backend/.env: present"        || info "backend/.env: MISSING (copy from .env.example)"
-  [ -f "$FRONTEND/.env.local" ] && info "frontend/.env.local: present" || info "frontend/.env.local: MISSING (copy from .env.example)"
+  [ -f "$BACKEND/.env" ]        && info "backend/.env: present"        || info "backend/.env: MISSING (./setup.sh generates it)"
+  [ -f "$FRONTEND/.env.local" ] && info "frontend/.env.local: present" || info "frontend/.env.local: MISSING (./setup.sh generates it)"
   if docker_ok; then
     info "docker: accessible"
     for svc in postgres redis minio minio-init; do
@@ -186,10 +206,27 @@ if [ "$CHECK" -eq 1 ]; then
   exit 0
 fi
 
+# --- First-run setup --------------------------------------------------------
+# Missing env files (fresh clone / new VPS) or --setup: run the wizard,
+# which asks only human decisions and generates every secret. A wizard
+# run also means a fresh database, so the minimal seed runs below.
+if [ "$SETUP" -eq 1 ] || [ ! -f "$BACKEND/.env" ] || [ ! -f "$FRONTEND/.env.local" ]; then
+  FIRST_RUN=1
+  SETUP_ARGS=()
+  [ "$YES" -eq 1 ] && SETUP_ARGS+=(--yes)
+  [ "$SETUP" -eq 1 ] && [ -f "$BACKEND/.env" ] && SETUP_ARGS+=(--force)
+  "$ROOT/setup.sh" "${SETUP_ARGS[@]}"
+  if [ "$SEED" -eq 0 ]; then SEED=1; SEED_MODE_V="minimal"; fi
+fi
+
 # --- Preconditions ----------------------------------------------------------
-[ -f "$BACKEND/.env" ]        || die "backend/.env missing. Copy backend/.env.example to backend/.env and fill it in."
-[ -f "$FRONTEND/.env.local" ] || die "frontend/.env.local missing. Copy frontend/.env.example to frontend/.env.local."
-docker_ok || die "Docker is not accessible as $(whoami). Run this as ru-bic (the muse user is deliberately not in the docker group)."
+[ -f "$BACKEND/.env" ]        || die "backend/.env missing — run ./setup.sh."
+[ -f "$FRONTEND/.env.local" ] || die "frontend/.env.local missing — run ./setup.sh."
+command -v docker >/dev/null 2>&1 || die "docker not found. Install Docker Engine + Compose plugin:
+    https://docs.docker.com/engine/install/  (Debian/Ubuntu: sudo apt install docker.io docker-compose-v2)
+  then: sudo usermod -aG docker \$(whoami)  and log in again."
+docker compose version >/dev/null 2>&1 || die "Docker Compose v2 plugin not found. Install: sudo apt install docker-compose-v2"
+docker_ok || die "Docker is not accessible as $(whoami). Add yourself to the docker group (sudo usermod -aG docker \$(whoami), re-login), or run as a user who has it."
 
 if port_busy 3001 || port_busy 3000; then
   die "Port 3000 or 3001 already answers HTTP — the stack may already be running. Stop it first (Ctrl+C in its terminal, or kill \$(cat backend.pid frontend.pid))."
@@ -222,8 +259,8 @@ log "Applying pending Prisma migrations"
 (cd "$BACKEND" && npm run prisma:deploy)
 
 if [ "$SEED" -eq 1 ]; then
-  log "Seeding database (--seed)"
-  (cd "$BACKEND" && npm run db:seed)
+  log "Seeding database ($SEED_MODE_V)"
+  (cd "$BACKEND" && SEED_MODE="$SEED_MODE_V" npm run db:seed)
 fi
 
 # --- 4. Build (prod only) ---------------------------------------------------

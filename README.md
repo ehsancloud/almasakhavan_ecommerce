@@ -1,5 +1,68 @@
 # Almas Akhavan — full project
 
+## Production install (fresh clone / VPS)
+
+Prerequisites: Node 22+, Docker Engine with the Compose v2 plugin, git.
+Then one command installs and brings up a raw, ready-to-use site:
+
+```bash
+git clone https://github.com/ehsancloud/almasakhavan_ecommerce.git
+cd almasakhavan_ecommerce
+./run-all.sh
+```
+
+First run detects the missing env files and opens the setup wizard
+(`setup.sh`). It asks only what a human must decide:
+
+- site domain/URL (blank = local only)
+- admin email, admin password (blank = auto-generated, shown once),
+  admin mobile for OTP SMS (optional)
+- Faraz SMS API key/line/pattern (optional — skip = console OTP in
+  `backend.log`, add later in admin → settings → SMS)
+- Zarinpal merchant ID (optional — skip = sandbox)
+
+Everything else is generated: PostgreSQL/Redis/MinIO passwords, JWT,
+OTP pepper and payment-encryption secrets go into `backend/.env`
+(chmod 600, never committed). The script then runs `npm ci` for both
+apps, starts Postgres/Redis/MinIO in Docker, applies migrations, runs
+the **minimal seed** (admin account, the 4 categories, shipping
+methods, site/payment/SMS settings and templates, home-section
+skeleton — no demo products or fake content), builds production
+bundles, starts backend :3001 + frontend :3000 and health-checks both.
+Log in at `/admin` and fill in real products/content.
+
+Non-interactive (automation): `./run-all.sh --yes` with env vars, e.g.
+`SITE_URL=almasakhavan.ir ADMIN_EMAIL=you@example.ir ADMIN_PASSWORD=… ./run-all.sh --yes --no-dashboard`
+(see `./setup.sh --help`). `./run-all.sh --seed` re-runs the minimal
+seed; `--seed-demo` loads the full sample catalogue for local dev.
+
+### Domain + HTTPS
+
+Point the domain's A record at the VPS, run the wizard with that
+domain, and put a reverse proxy in front (only 80/443 public;
+3000/3001 and Docker infra stay on loopback):
+
+```nginx
+server {
+    listen 443 ssl;
+    server_name almasakhavan.ir;
+    # ssl_certificate … (certbot)
+    location /api/   { proxy_pass http://127.0.0.1:3001; }
+    location /media/ { proxy_pass http://127.0.0.1:9000/almas-akhavan/; }
+    location /       { proxy_pass http://127.0.0.1:3000; }
+}
+```
+
+(Caddy equivalent: `almasakhavan.ir { handle /api/* { reverse_proxy 127.0.0.1:3001 } … }` with automatic HTTPS.)
+The wizard already sets `NEXT_PUBLIC_SITE_URL`, CORS, `FRONTEND_URL`,
+payment callback and secure cookies from the domain answer.
+
+### Backups
+
+Back up `backend/.env` (all secrets) plus the Docker volumes:
+`docker compose exec postgres pg_dump -U almas almas > backup.sql`
+in `backend/`, and the `minio_data` volume for uploaded images.
+
 Organized on RubikPC at `/home/ru-bic/muse/almas-akhavan/` so backend and frontend never mix:
 
 ```
