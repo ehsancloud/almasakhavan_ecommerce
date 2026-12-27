@@ -424,7 +424,11 @@ export class CustomerController {
     return { productId, deleted: true };
   }
 
-  // Reviews (verified buyers only)
+  // Reviews (verified buyers only: delivered/completed order containing it)
+  @Public() @Get('products/:id/reviews/eligibility')
+  reviewEligibility(@OptionalUser() user: AuthUser | undefined, @Param('id') id: string) {
+    return this.commerce.reviewEligibility(user?.id ?? null, id);
+  }
   @Post('products/:id/reviews') @HttpCode(201)
   createReview(
     @CurrentUser() user: AuthUser, @Param('id') id: string,

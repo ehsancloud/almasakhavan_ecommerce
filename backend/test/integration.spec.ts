@@ -217,6 +217,12 @@ describe('cart -> checkout -> payment callback', () => {
     const result = await commerce.checkout({ userId: user.id, shippingMethodId: 'ship-1', address });
     await commerce.paymentCallback({ paymentId: result.payment?.paymentId, authority: result.payment?.authority, status: 'OK' });
     expect(fake.rows('productVariant')[0]?.stock).toBe(9);
+    // Paid alone is not a verified buyer — delivery is required.
+    await expect(commerce.createReview(user.id, 'prod-1', { rating: 5, body: 'عالی بود' }))
+      .rejects.toMatchObject({ code: 'REVIEW_NOT_VERIFIED_BUYER' });
+    await admin.updateOrderStatus(result.order.id, 'PROCESSING', undefined, adminActor);
+    await admin.updateOrderStatus(result.order.id, 'SHIPPED', undefined, adminActor);
+    await admin.updateOrderStatus(result.order.id, 'DELIVERED', undefined, adminActor);
     const review = await commerce.createReview(user.id, 'prod-1', { rating: 5, body: 'عالی بود' });
     expect(review.status).toBe('PENDING');
     await commerce.moderateReview(review.id, 'APPROVED', adminActor.id);

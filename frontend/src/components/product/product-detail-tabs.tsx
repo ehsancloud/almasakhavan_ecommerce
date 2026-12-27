@@ -1,7 +1,7 @@
 "use client";
 
 import Image from "next/image";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { CheckIcon, ChevronLeftIcon, StarIcon } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import {
@@ -22,6 +22,7 @@ import {
 import { cn } from "@/lib/cn";
 import { toPersianDigits } from "@/lib/format";
 import { IS_LIVE_API } from "@/config/env";
+import { apiRequest } from "@/api/client";
 
 export type ProductDetailTabKey = "description" | "specs" | "reviews" | "faq";
 
@@ -61,11 +62,37 @@ export function ProductDetailTabs({
       );
   // Header and tab badge share the API count in live mode.
   const reviewCount = IS_LIVE_API ? product.reviewCount : approvedReviews.length;
-  const canSubmitReview = Boolean(user && hasVerifiedPurchase(user.mobile, product.id));
+  // Live: backend decides (delivered/completed order). localStorage orders
+  // from another account/install on this device must never unlock the form.
+  // Mock: local verified-purchase check, same delivered/completed rule.
+  const [liveEligibility, setLiveEligibility] = useState<{
+    canReview: boolean;
+    reason: string;
+  } | null>(null);
+  useEffect(() => {
+    if (!IS_LIVE_API) return;
+    let cancelled = false;
+    apiRequest<{ canReview: boolean; reason: string }>(
+      `/api/v1/products/${encodeURIComponent(product.id)}/reviews/eligibility`,
+    )
+      .then((res) => { if (!cancelled) setLiveEligibility(res); })
+      .catch(() => { if (!cancelled) setLiveEligibility({ canReview: false, reason: "NOT_PURCHASED" }); });
+    return () => { cancelled = true; };
+  }, [product.id, user?.id]);
+  const canSubmitReview = IS_LIVE_API
+    ? Boolean(liveEligibility?.canReview)
+    : Boolean(user && hasVerifiedPurchase(user.mobile, product.id));
+  const reviewBlockReason = !user
+    ? "برای ثبت نظر ابتدا وارد حساب کاربری شوید. فقط خریداران این محصول می‌توانند نظر ثبت کنند."
+    : liveEligibility?.reason === "ALREADY_REVIEWED"
+      ? "شما قبلاً برای این محصول نظر ثبت کرده‌اید."
+      : "فقط خریداران این محصول می‌توانند نظر ثبت کنند. پس از تحویل سفارش، امکان ثبت نظر فعال می‌شود.";
 
   const [commentText, setCommentText] = useState("");
   const [ratingValue, setRatingValue] = useState(5);
   const [reviewSubmitted, setReviewSubmitted] = useState(false);
+  const [reviewError, setReviewError] = useState("");
+  const [reviewSubmitting, setReviewSubmitting] = useState(false);
   const [openFaqIndex, setOpenFaqIndex] = useState<number | null>(0);
 
   const categoryLabel =
@@ -158,12 +185,33 @@ export function ProductDetailTabs({
     .filter(Boolean);
   const descriptionImage = product.descriptionImage || product.image;
 
-  const handleReviewSubmit = (e: React.FormEvent) => {
+  const handleReviewSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!user || !canSubmitReview) return;
+    if (!user || !canSubmitReview || reviewSubmitting) return;
     const comment = commentText.trim();
     if (!comment) return;
-
+    setReviewError("");
+    if (IS_LIVE_API) {
+      // Await the server: a 403 (not a verified buyer) must surface, not
+      // fake a local success.
+      setReviewSubmitting(true);
+      try {
+        await apiRequest("/api/v1/reviews", {
+          method: "POST",
+          body: { productId: product.id, rating: ratingValue, comment },
+        });
+      } catch (err) {
+        setReviewError(err instanceof Error ? err.message : "ثبت نظر ناموفق بود.");
+        setReviewSubmitting(false);
+        return;
+      }
+      setReviewSubmitting(false);
+      setCommentText("");
+      setRatingValue(5);
+      setReviewSubmitted(true);
+      setLiveEligibility({ canReview: false, reason: "ALREADY_REVIEWED" });
+      return;
+    }
     submitPendingReview({
       productId: product.id,
       productName: product.title,
@@ -373,7 +421,9 @@ export function ProductDetailTabs({
               {!canSubmitReview ? (
                 <div className="flex flex-col gap-3 text-xs leading-6 text-text-muted">
                   <p className="rounded-xl bg-warning-soft px-3.5 py-2.5 font-bold text-warning-text">
-                    فقط خریداران این محصول می‌توانند نظر ثبت کنند.
+                    {IS_LIVE_API && user && !liveEligibility
+                      ? "در حال بررسی امکان ثبت نظر…"
+                      : reviewBlockReason}
                   </p>
                   {!user && (
                     <Link
@@ -417,8 +467,13 @@ export function ProductDetailTabs({
                     className="rounded-xl border border-border-subtle bg-white p-3.5 text-xs sm:text-sm text-text-primary placeholder:text-text-muted focus:border-brand-primary focus:outline-none resize-none"
                   />
 
-                  <Button type="submit" variant="primary" size="sm" fullWidth>
-                    ثبت دیدگاه
+                  {reviewError && (
+                    <p className="rounded-xl bg-red-50 px-3 py-2 text-center text-xs font-bold text-red-700">
+                      {reviewError}
+                    </p>
+                  )}
+                  <Button type="submit" variant="primary" size="sm" fullWidth disabled={reviewSubmitting}>
+                    {reviewSubmitting ? "در حال ثبت…" : "ثبت دیدگاه"}
                   </Button>
 
                   {reviewSubmitted && (

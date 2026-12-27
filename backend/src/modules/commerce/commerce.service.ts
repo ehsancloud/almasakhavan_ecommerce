@@ -663,21 +663,58 @@ export class CommerceService {
     };
   }
 
-  async createReview(userId: string, productId: string, input: { rating: number; title?: string; body: string }) {
-    const product = await this.prisma.product.findFirst({ where: { id: productId, deletedAt: null } });
+  // Only a delivered (or pickup-completed) order makes a verified buyer:
+  // paid/shipped alone is not proof the customer received the product.
+  static readonly REVIEWABLE_ORDER_STATUSES = ['DELIVERED', 'COMPLETED'] as const;
+
+  private async resolveProduct(idOrSlug: string) {
+    // Live frontend identifies products by slug; admin/API callers by id.
+    return this.prisma.product.findFirst({
+      where: { deletedAt: null, OR: [{ id: idOrSlug }, { slug: idOrSlug }] },
+    });
+  }
+
+  async reviewEligibility(userId: string | null, productIdOrSlug: string) {
+    const product = await this.resolveProduct(productIdOrSlug);
     if (!product) throw err.notFound('محصول');
+    if (!userId) return { canReview: false, reason: 'NOT_LOGGED_IN' as const, productId: product.id };
+    const existing = await this.prisma.review.findFirst({
+      where: { productId: product.id, userId, deletedAt: null },
+      select: { id: true, status: true },
+    });
+    if (existing) return { canReview: false, reason: 'ALREADY_REVIEWED' as const, productId: product.id };
+    const bought = await this.prisma.orderItem.findFirst({
+      where: {
+        productId: product.id,
+        order: { userId, status: { in: [...CommerceService.REVIEWABLE_ORDER_STATUSES] } },
+      },
+      select: { orderId: true },
+    });
+    return bought
+      ? { canReview: true, reason: 'VERIFIED_BUYER' as const, productId: product.id }
+      : { canReview: false, reason: 'NOT_PURCHASED' as const, productId: product.id };
+  }
+
+  async createReview(userId: string, productIdOrSlug: string, input: { rating: number; title?: string; body: string }) {
+    const product = await this.resolveProduct(productIdOrSlug);
+    if (!product) throw err.notFound('محصول');
+    const productId = product.id;
+    const eligibility = await this.reviewEligibility(userId, productId);
+    if (eligibility.reason === 'ALREADY_REVIEWED') {
+      throw new AppError('REVIEW_ALREADY_EXISTS', 'شما قبلاً برای این محصول نظر ثبت کرده‌اید', HttpStatus.CONFLICT);
+    }
+    if (!eligibility.canReview) {
+      throw new AppError('REVIEW_NOT_VERIFIED_BUYER', 'فقط خریداران این محصول می‌توانند نظر ثبت کنند', HttpStatus.FORBIDDEN);
+    }
     const bought = await this.prisma.orderItem.findFirst({
       where: {
         productId,
-        order: { userId, status: { in: ['PAID', 'PROCESSING', 'SHIPPED', 'DELIVERED', 'COMPLETED'] } },
+        order: { userId, status: { in: [...CommerceService.REVIEWABLE_ORDER_STATUSES] } },
       },
       include: { order: true },
     });
-    if (!bought) {
-      throw new AppError('REVIEW_NOT_VERIFIED_BUYER', 'فقط خریداران این محصول می‌توانند نظر ثبت کنند', HttpStatus.FORBIDDEN);
-    }
     const review = await this.prisma.review.create({
-      data: { productId, userId, orderId: bought.orderId, rating: input.rating, title: input.title, body: normalizeText(input.body), status: 'PENDING' },
+      data: { productId, userId, orderId: bought?.orderId, rating: input.rating, title: input.title, body: normalizeText(input.body), status: 'PENDING' },
     });
     await this.core.notifyAdmins('REVIEW', 'نظر جدید برای تأیید', product.name, '/admin/reviews');
     return review;

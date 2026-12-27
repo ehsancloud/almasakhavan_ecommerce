@@ -122,7 +122,7 @@ export function hasVerifiedPurchase(
   if (!canonical) return false;
   if (typeof window === "undefined") return false;
 
-  const paidStatuses = new Set(["paid", "processing", "delivered", "completed", "shipped"]);
+  const paidStatuses = new Set(["delivered", "completed"]); // received, not just paid
 
   try {
     // 1. Check account/checkout orders on this device
