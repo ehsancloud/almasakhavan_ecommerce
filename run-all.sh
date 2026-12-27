@@ -261,11 +261,19 @@ log "Applying pending Prisma migrations"
 # Recovery: env files may exist while the seed never ran (first run died
 # before seeding, e.g. DB auth). No admin row = raw install -> minimal seed.
 if [ "$SEED" -eq 0 ]; then
-  ADMIN_COUNT="$(cd "$BACKEND" && docker compose exec -T postgres psql -U almas -d almas -tAc "select count(*) from users where type='ADMIN' and deleted_at is null" 2>/dev/null | tr -d '[:space:]')"
-  if [ "$ADMIN_COUNT" = "0" ]; then
-    info "No admin account in database yet — running minimal seed."
-    SEED=1; SEED_MODE_V="minimal"
-  fi
+  # Prisma table is "User" (no @@map), column "deletedAt" — quoted.
+  # Fail-safe: a failed check must never kill the script silently
+  # (set -e + pipefail in command substitution); warn and seed,
+  # minimal seed is idempotent/repairing.
+  ADMIN_COUNT="$(cd "$BACKEND" && docker compose exec -T postgres psql -U almas -d almas -tAc "select count(*) from \"User\" where type='ADMIN' and \"deletedAt\" is null" 2>/dev/null | tr -d '[:space:]' || true)"
+  case "$ADMIN_COUNT" in
+    ''|*[!0-9]*)
+      info "WARNING: could not check for admin account (got '$ADMIN_COUNT') — running minimal seed to be safe."
+      SEED=1; SEED_MODE_V="minimal" ;;
+    0)
+      info "No admin account in database yet — running minimal seed."
+      SEED=1; SEED_MODE_V="minimal" ;;
+  esac
 fi
 
 if [ "$SEED" -eq 1 ]; then
