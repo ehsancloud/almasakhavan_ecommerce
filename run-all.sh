@@ -34,10 +34,20 @@
 #                             SITE_URL/ADMIN_EMAIL/…; see ./setup.sh --help)
 #   ./run-all.sh --down       stop Docker infra too when you Ctrl+C
 #   ./run-all.sh --check      report status only; install/start nothing
+#   ./run-all.sh --no-update  skip the GitHub self-update check (below)
 #   ./run-all.sh --share      also start share-proxy.mjs on :8080 bound to
 #                             the Tailscale IP — teammates on the tailnet
 #                             open ONE private URL (no project checkout).
 #                             Ctrl+C stops the proxy with the stack.
+# Self-update: before anything else, if this folder is a git clone with
+# an origin remote, the script fetches and fast-forwards to the latest
+# commit on the current branch, then restarts itself so the new code
+# (and new run-all.sh) is what runs. It is a pull, never a reclone:
+# env files, Docker volumes and uploads are untracked and survive.
+# Local tracked changes, divergence, or being offline only warn and
+# continue with the current version — startup is never blocked and
+# local work is never discarded. Skip with --no-update or
+# ALMAS_NO_UPDATE=1. --check reports update status without pulling.
 # Flags combine, e.g. ./run-all.sh --dev --no-dashboard
 # (--prod and --dashboard are still accepted; they are now the defaults.)
 #
@@ -60,6 +70,7 @@ DOWN=0
 CHECK=0
 DASHBOARD=1
 SHARE=0
+NO_UPDATE=0
 
 for arg in "$@"; do
   case "$arg" in
@@ -74,8 +85,9 @@ for arg in "$@"; do
     --dashboard)    DASHBOARD=1 ;;
     --no-dashboard) DASHBOARD=0 ;;
     --share)        SHARE=1 ;;
+    --no-update)    NO_UPDATE=1 ;;
     -h|--help)
-      sed -n '2,48p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+      sed -n '2,56p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
     *)
@@ -88,6 +100,120 @@ done
 log()  { printf '\n==> %s\n' "$*"; }
 info() { printf '    %s\n' "$*"; }
 die()  { printf '\nERROR: %s\n' "$*" >&2; exit 1; }
+
+# --- Self-update from GitHub ------------------------------------------------
+# Runs before setup/dashboard/port checks. Fast-forward pull only, then
+# re-exec this script (guard env prevents a loop) so updated code and an
+# updated run-all.sh are what actually run. Every failure path warns and
+# continues with the current version: offline, dirty tree, divergence or
+# a missing remote must never block startup or discard local changes.
+# Untracked files (env files, logs, uploads) never block the pull.
+stop_previous_servers() {
+  # After an update, a previous run's servers may still hold the ports.
+  # Pid files written by that run are the truth; each server was started
+  # with setsid, so its PID is its process-group id.
+  local name pid tries
+  for name in share-proxy frontend backend; do
+    [ -f "$ROOT/$name.pid" ] || continue
+    pid="$(cat "$ROOT/$name.pid" 2>/dev/null || true)"
+    case "$pid" in ''|*[!0-9]*) continue ;; esac
+    if kill -0 "$pid" 2>/dev/null; then
+      info "Stopping previous $name (pid $pid) before restarting on the new version"
+      kill -TERM -- "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null || true
+    fi
+  done
+  tries=0
+  while [ "$tries" -lt 10 ]; do
+    if ! curl -sS -m 1 -o /dev/null "http://127.0.0.1:3000/" 2>/dev/null \
+       && ! curl -sS -m 1 -o /dev/null "http://127.0.0.1:3001/" 2>/dev/null; then
+      return 0
+    fi
+    tries=$((tries + 1))
+    sleep 1
+  done
+  info "WARNING: ports 3000/3001 still answer after stopping previous servers; startup will report it."
+}
+
+self_update() {
+  if [ "${ALMAS_SELF_UPDATED:-0}" = "1" ]; then
+    info "Self-update: already updated and restarted — continuing."
+    return 0
+  fi
+  if [ "$NO_UPDATE" -eq 1 ] || [ "${ALMAS_NO_UPDATE:-0}" = "1" ]; then
+    info "Self-update: skipped (--no-update / ALMAS_NO_UPDATE=1)."
+    return 0
+  fi
+  if ! command -v git >/dev/null 2>&1; then
+    info "Self-update: git not found — continuing with current version."
+    return 0
+  fi
+  # safe.directory: the clone may be owned by another user (muse vs
+  # ru-bic on RubikPC, root on the VPS); that must not break the check.
+  local GIT=(git -c "safe.directory=$ROOT" -C "$ROOT")
+  if ! "${GIT[@]}" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    info "Self-update: not a git clone — continuing with current version."
+    return 0
+  fi
+  if ! "${GIT[@]}" remote get-url origin >/dev/null 2>&1; then
+    info "Self-update: no origin remote — continuing with current version."
+    return 0
+  fi
+  local branch
+  branch="$("${GIT[@]}" symbolic-ref --short -q HEAD || true)"
+  if [ -z "$branch" ]; then
+    info "WARNING: self-update skipped — detached HEAD, no branch to track. Continuing."
+    return 0
+  fi
+  log "Checking GitHub for updates (origin/$branch)"
+  local fetch_cmd=(env GIT_TERMINAL_PROMPT=0 "${GIT[@]}" fetch --quiet origin "$branch")
+  if command -v timeout >/dev/null 2>&1; then
+    fetch_cmd=(timeout 20 "${fetch_cmd[@]}")
+  fi
+  if ! "${fetch_cmd[@]}" 2>/dev/null; then
+    info "WARNING: could not fetch from origin (offline?) — continuing with current version."
+    return 0
+  fi
+  local head remote behind ahead
+  head="$("${GIT[@]}" rev-parse HEAD 2>/dev/null || true)"
+  remote="$("${GIT[@]}" rev-parse "origin/$branch" 2>/dev/null || true)"
+  if [ -z "$head" ] || [ -z "$remote" ]; then
+    info "WARNING: could not compare with origin/$branch — continuing with current version."
+    return 0
+  fi
+  if [ "$head" = "$remote" ]; then
+    info "Already up to date (${head:0:7})."
+    return 0
+  fi
+  behind="$("${GIT[@]}" rev-list --count "HEAD..origin/$branch" 2>/dev/null || echo 0)"
+  ahead="$("${GIT[@]}" rev-list --count "origin/$branch..HEAD" 2>/dev/null || echo 0)"
+  if [ "$behind" -eq 0 ]; then
+    info "Local version is $ahead commit(s) ahead of origin/$branch — nothing to pull."
+    return 0
+  fi
+  if [ "$ahead" -gt 0 ]; then
+    info "WARNING: local branch diverged from origin/$branch ($ahead ahead, $behind behind) — not pulling. Continuing with current version."
+    return 0
+  fi
+  if [ "$CHECK" -eq 1 ]; then
+    info "Update available: $behind commit(s) behind origin/$branch (${head:0:7} -> ${remote:0:7}). --check: not pulling."
+    return 0
+  fi
+  # Tracked changes only; untracked env/logs/uploads must not block.
+  if [ -n "$("${GIT[@]}" status --porcelain --untracked-files=no 2>/dev/null)" ]; then
+    info "WARNING: $behind update commit(s) available, but tracked files have local changes — not pulling, nothing discarded. Commit/stash them, or run with --no-update to silence this. Continuing with current version."
+    return 0
+  fi
+  info "Updating: $behind commit(s), ${head:0:7} -> ${remote:0:7} (fast-forward pull; env files, database and uploads are untouched)"
+  if ! env GIT_TERMINAL_PROMPT=0 "${GIT[@]}" pull --ff-only --quiet origin "$branch"; then
+    info "WARNING: git pull failed — continuing with current version."
+    return 0
+  fi
+  stop_previous_servers
+  log "Updated — restarting run-all.sh on the new version"
+  ALMAS_SELF_UPDATED=1 exec bash "$ROOT/run-all.sh" "$@"
+}
+
+self_update "$@"
 
 # --- Node -------------------------------------------------------------------
 # Rubik's shell has nvm set up; a bare shell may not. Fall back to the
