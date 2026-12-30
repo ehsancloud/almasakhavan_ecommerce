@@ -219,7 +219,7 @@ self_update "$@"
 # Rubik's shell has nvm set up; a bare shell may not. Fall back to the
 # known nvm install so the script works from anywhere.
 if ! command -v node >/dev/null 2>&1; then
-  for d in "$HOME/.nvm/versions/node"/*/bin /home/ru-bic/.nvm/versions/node/*/bin; do
+  for d in "${HOME:-/root}/.nvm/versions/node"/*/bin /home/ru-bic/.nvm/versions/node/*/bin; do
     if [ -x "$d/node" ]; then PATH="$d:$PATH"; break; fi
   done
 fi
