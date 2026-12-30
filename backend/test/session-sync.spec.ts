@@ -18,8 +18,8 @@ import { FakePrisma } from './fake-prisma';
 /**
  * Unified session: one identity / one cookie pair for storefront + admin.
  * - Admin password+OTP login => same session works on /me + /auth/session.
- * - Admin mobile customer-OTP login => same session works on /admin/me
- *   (no second OTP), with role claims in the JWT.
+ * - Admin mobile at customer OTP => rejected (ADMIN_MOBILE, no code, no
+ *   session): admin entry is password+OTP only, never SMS-code alone.
  * - Plain customer => /admin/me 403, panelHref null.
  * - POS_MANAGER => panelHref /in-store.
  * - Logout (either alias) revokes the refresh family: refresh then fails.
@@ -88,17 +88,22 @@ describe('unified session sync (e2e, mocked Prisma)', () => {
     expect(adminMe.body.data).toMatchObject({ id: 'admin-1', type: 'ADMIN', role: 'SUPER_ADMIN' });
   });
 
-  it('admin via storefront customer OTP: same session opens /admin/me, JWT carries role claim', async () => {
+  it('admin mobile at customer login: OTP request rejected, no code issued', async () => {
+    const res = await request(server()).post('/api/v1/auth/customer/otp/request')
+      .send({ mobile: '09120000001' }).expect(403);
+    expect(JSON.stringify(res.body)).toContain('ADMIN_MOBILE');
+    expect(JSON.stringify(res.body)).toContain('/admin/login');
+    // Register purpose is blocked the same way.
+    await request(server()).post('/api/v1/auth/register')
+      .send({ mobile: '09120000001', fullName: 'مدیر کل', termsAccepted: true }).expect(403);
+  });
+
+  it('admin mobile customer-OTP verify backstop: even a seeded code gets no session', async () => {
     seedOtp('09120000001', 'CUSTOMER_LOGIN');
     const res = await request(server()).post('/api/v1/auth/customer/otp/verify')
-      .send({ mobile: '09120000001', code: CODE }).expect(200);
-    expect(res.body.data.user).toMatchObject({ id: 'admin-1', type: 'ADMIN', role: 'SUPER_ADMIN' });
-    const payload = JSON.parse(Buffer.from(String(res.body.data.accessToken).split('.')[1], 'base64url').toString());
-    expect(payload).toMatchObject({ sub: 'admin-1', type: 'ADMIN', role: 'SUPER_ADMIN' });
-    const cookie = cookiesOf(res);
-    await request(server()).get('/api/v1/admin/me').set('cookie', cookie).expect(200);
-    const session = await request(server()).get('/api/v1/auth/session').set('cookie', cookie).expect(200);
-    expect(session.body.data.panelHref).toBe('/admin');
+      .send({ mobile: '09120000001', code: CODE }).expect(403);
+    expect(JSON.stringify(res.body)).toContain('ADMIN_MOBILE');
+    expect(res.headers['set-cookie']).toBeUndefined();
   });
 
   it('plain customer stays out of admin; POS_MANAGER panel is /in-store', async () => {
@@ -110,9 +115,13 @@ describe('unified session sync (e2e, mocked Prisma)', () => {
     const custSession = await request(server()).get('/api/v1/auth/session').set('cookie', custCookie).expect(200);
     expect(custSession.body.data).toMatchObject({ isAdmin: false, panelHref: null });
 
-    seedOtp('09120000004', 'CUSTOMER_LOGIN');
-    const pos = await request(server()).post('/api/v1/auth/customer/otp/verify')
-      .send({ mobile: '09120000004', code: CODE }).expect(200);
+    // POS_MANAGER is an ADMIN-type identity: customer OTP rejects it too;
+    // in-store entry is the admin password+OTP flow, panelHref /in-store.
+    await request(server()).post('/api/v1/auth/customer/otp/request')
+      .send({ mobile: '09120000004' }).expect(403);
+    seedOtp('09120000004', 'ADMIN_LOGIN');
+    const pos = await request(server()).post('/api/v1/auth/admin/otp/verify')
+      .send({ identifier: 'pos@almasakhavan.ir', code: CODE }).expect(200);
     expect(pos.body.data.user).toMatchObject({ type: 'ADMIN', role: 'POS_MANAGER' });
     const posSession = await request(server()).get('/api/v1/auth/session')
       .set('cookie', cookiesOf(pos)).expect(200);
@@ -120,9 +129,9 @@ describe('unified session sync (e2e, mocked Prisma)', () => {
   });
 
   it('logout revokes the whole refresh family (both sides out)', async () => {
-    seedOtp('09120000001', 'CUSTOMER_LOGIN');
-    const res = await request(server()).post('/api/v1/auth/customer/otp/verify')
-      .send({ mobile: '09120000001', code: CODE }).expect(200);
+    seedOtp('09120000001', 'ADMIN_LOGIN');
+    const res = await request(server()).post('/api/v1/auth/admin/otp/verify')
+      .send({ identifier: 'admin@almasakhavan.ir', code: CODE }).expect(200);
     const cookie = cookiesOf(res);
     // Rotate once: family now has a revoked + a live token.
     const refreshed = await request(server()).post('/api/v1/auth/refresh')
@@ -136,5 +145,27 @@ describe('unified session sync (e2e, mocked Prisma)', () => {
     await request(server()).post('/api/v1/auth/customer/logout')
       .set('cookie', cookie2).send({}).expect(200);
     await request(server()).get('/api/v1/auth/session').expect(401);
+  });
+
+  it('concurrent tabs: just-rotated refresh token still works (grace), logout ends it', async () => {
+    seedOtp('09120000020', 'CUSTOMER_LOGIN');
+    const res = await request(server()).post('/api/v1/auth/customer/otp/verify')
+      .send({ mobile: '09120000020', code: CODE }).expect(200);
+    const cookieA = cookiesOf(res);
+    // Tab A refreshes (rotates), tab B presents the same old cookie seconds
+    // later — must NOT revoke the family / log everyone out.
+    const tabA = await request(server()).post('/api/v1/auth/refresh')
+      .set('cookie', cookieA).send({}).expect(200);
+    const tabB = await request(server()).post('/api/v1/auth/refresh')
+      .set('cookie', cookieA).send({}).expect(200);
+    expect(tabB.body.data.accessToken).toBeTruthy();
+    // Session still alive for the newest cookie.
+    await request(server()).get('/api/v1/auth/session')
+      .set('cookie', cookiesOf(tabB)).expect(200);
+    // Deliberate logout kills the whole family: grace cannot resurrect it.
+    await request(server()).post('/api/v1/auth/logout')
+      .set('cookie', cookiesOf(tabA)).send({}).expect(200);
+    await request(server()).post('/api/v1/auth/refresh')
+      .set('cookie', cookieA).send({}).expect(401);
   });
 });

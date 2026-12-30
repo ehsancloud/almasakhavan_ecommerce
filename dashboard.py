@@ -426,8 +426,14 @@ def parse_otps(limit=200):
         if not codes:
             continue
         code = codes[-1]
-        # The admin template says "مدیریت" (management); customer templates don't.
-        purpose = "ADMIN_LOGIN" if "مدیریت" in text else "CUSTOMER"
+        # Backend stamps [purpose=...] on every OTP line; older lines fall
+        # back to the admin template's "مدیریت" wording.
+        pm = re.search(r"\[purpose=(ADMIN_LOGIN|CUSTOMER)\]", text)
+        if pm:
+            purpose = pm.group(1)
+            text = text[:pm.start()].rstrip()
+        else:
+            purpose = "ADMIN_LOGIN" if "مدیریت" in text else "CUSTOMER"
         if ts is None:
             try:
                 ts = LOG_FILES["Backend"].stat().st_mtime

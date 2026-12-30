@@ -172,7 +172,12 @@ export async function apiRequest<TResponse, TBody = unknown>(
       if (
         response.status === 401 &&
         !options._retriedAfterRefresh &&
-        !path.includes("/auth/")
+        // Token-issuing auth endpoints must not refresh-retry (loops), but
+        // /auth/session is a plain authenticated GET: excluding it meant an
+        // expired 15-minute access cookie was never renewed on session
+        // revalidation and the user was logged out despite a valid 30-day
+        // refresh cookie (every server restart / idle quarter-hour).
+        (!path.includes("/auth/") || path.includes("/auth/session"))
       ) {
         try {
           await refreshSessionOnce();

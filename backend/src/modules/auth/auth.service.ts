@@ -23,6 +23,24 @@ export class AuthService {
     @Inject(SmsService) private readonly sms: SmsService,
   ) {}
 
+  /**
+   * Admin mobiles must never enter through the customer OTP flow: the
+   * unified session would otherwise hand a full admin session for an SMS
+   * code alone, skipping the mandatory admin password. Reject at OTP
+   * request (no code issued) and again in ensureCustomer (verify backstop).
+   */
+  private async assertNotAdminMobile(mobile: string): Promise<void> {
+    const user = await this.prisma.user.findUnique({ where: { mobile } });
+    if (user && user.type === 'ADMIN' && !user.deletedAt) {
+      throw new AppError(
+        'ADMIN_MOBILE',
+        'این شماره متعلق به مدیریت سایت است؛ برای ورود از صفحه ورود مدیریت استفاده کنید.',
+        HttpStatus.FORBIDDEN,
+        { adminLoginPath: '/admin/login' },
+      );
+    }
+  }
+
   private otpHash(mobile: string, code: string): string {
     return sha256(`${mobile}:${code}:${loadEnv().OTP_PEPPER}`);
   }
@@ -30,6 +48,7 @@ export class AuthService {
   async requestOtp(rawMobile: string, purpose: OtpPurpose, ip?: string): Promise<{ mobile: string; expiresIn: number; resendAfter: number }> {
     const mobile = normalizeMobile(rawMobile);
     if (!mobile) throw err.validation('شماره موبایل معتبر نیست');
+    if (purpose !== 'ADMIN_LOGIN') await this.assertNotAdminMobile(mobile);
     const env = loadEnv();
     const now = new Date();
     const last = await this.prisma.otpCode.findFirst({
@@ -92,6 +111,7 @@ export class AuthService {
   async ensureCustomer(mobile: string, fullName?: string): Promise<User> {
     const existing = await this.prisma.user.findUnique({ where: { mobile } });
     if (existing) {
+      if (existing.type === 'ADMIN' && !existing.deletedAt) await this.assertNotAdminMobile(mobile);
       if (existing.deletedAt || existing.status !== 'ACTIVE') throw err.forbidden('حساب کاربری غیرفعال است');
       return existing;
     }
@@ -161,6 +181,23 @@ export class AuthService {
     });
     if (!record) throw err.unauthorized('نشست شما منقضی شده است؛ دوباره وارد شوید');
     if (record.revokedAt) {
+      // Concurrent-tab grace: every open tab holds the same refresh cookie;
+      // after a server restart / access-token expiry they all refresh at
+      // once, tab A rotates the token and tab B then presents the just-
+      // revoked one. That is not token theft — if the family still has a
+      // live token and the revocation is seconds old, issue a fresh pair
+      // in the same family instead of nuking the session (the production
+      // "restart logs everyone out" bug). Logout/password-change revoke
+      // the WHOLE family, so no live token remains and this cannot
+      // resurrect a deliberately ended session.
+      const revokedAgeMs = Date.now() - record.revokedAt.getTime();
+      if (revokedAgeMs < 60_000 && record.expiresAt.getTime() > Date.now()
+        && !record.user.deletedAt && record.user.status === 'ACTIVE') {
+        const live = await this.prisma.refreshToken.findFirst({
+          where: { familyId: record.familyId, revokedAt: null, expiresAt: { gt: new Date() } },
+        });
+        if (live) return this.issueTokens(record.user, { ...ctx, familyId: record.familyId });
+      }
       await this.prisma.refreshToken.updateMany({
         where: { familyId: record.familyId, revokedAt: null }, data: { revokedAt: new Date() },
       });

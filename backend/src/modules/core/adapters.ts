@@ -13,10 +13,12 @@ export interface SmsProvider {
 @Injectable()
 export class ConsoleSmsProvider implements SmsProvider {
   private readonly logger = new Logger('SMS:console');
-  async send(mobile: string, text: string): Promise<{ ok: boolean }> {
-    // Dev only: OTPs are visible in local logs by design of the console adapter.
-    // In production set SMS_PROVIDER=http; the HTTP adapter never logs message bodies.
-    this.logger.log(`[dev SMS] to=${mobile} text=${text}`);
+  async send(mobile: string, text: string, templateKey?: string): Promise<{ ok: boolean }> {
+    // OTP templates: SmsService emits the dashboard [dev SMS] line itself,
+    // unconditionally (every provider), so don't log it twice here.
+    if (templateKey !== 'otp' && templateKey !== 'admin-otp') {
+      this.logger.log(`[dev SMS] to=${mobile} text=${text}`);
+    }
     return { ok: true };
   }
 }
@@ -357,6 +359,23 @@ export class SmsService {
     };
     const body = template?.body ?? fallback[key] ?? '{code}';
     const text = renderSmsTemplate(body, vars);
+    // Operator requirement: the OTP code ALWAYS shows in the dashboard OTP
+    // tab, whatever the SMS condition — console fallback, Faraz success,
+    // Faraz failure, mock. Emit the [dev SMS] line dashboard.py parses
+    // BEFORE handing off to the provider, so a provider throw can never
+    // hide the code (that lockout is exactly what happened in production:
+    // logged out, no visible code, no way back into admin to fix SMS).
+    // backend.log/dashboard are operator-only on the server; SmsLog stays
+    // masked. Guarantee the parser's anchors (کد + the digits) even if an
+    // admin-edited template dropped {code}.
+    if ((key === 'otp' || key === 'admin-otp') && vars.code !== undefined && String(vars.code)) {
+      const code = String(vars.code);
+      let line = text;
+      if (!line.includes(code)) line = `${line} کد: ${code}`;
+      if (!line.includes('کد')) line = `کد ورود: ${line}`;
+      const purpose = key === 'admin-otp' ? 'ADMIN_LOGIN' : 'CUSTOMER';
+      this.logger.log(`[dev SMS] to=${mobile} text=${line} [purpose=${purpose}]`);
+    }
     const settings = await this.resolvedSettings();
     if (template && !template.enabled && key !== 'otp' && key !== 'admin-otp') {
       await this.record({ mobile, templateKey: key, status: 'SKIPPED_DISABLED', text, vars, providerName: settings.activeProvider });

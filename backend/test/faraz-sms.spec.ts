@@ -195,3 +195,48 @@ describe('runtime SMS settings (admin DB row over env)', () => {
     expect(kept.hasApiKey).toBe(true);
   });
 });
+
+import { Logger } from '@nestjs/common';
+
+describe('OTP code always reaches the dashboard log line', () => {
+  const mkService = async () => {
+    process.env.PAYMENT_SECRET_KEY = 'a'.repeat(64);
+    let row: Record<string, unknown> | null = null;
+    const prisma = {
+      smsSetting: {
+        findUnique: vi.fn(async () => row),
+        upsert: vi.fn(async ({ create }: { create: Record<string, unknown> }) => { row = { ...create }; return row; }),
+      },
+      smsLog: { create: vi.fn(async () => ({})) },
+      smsTemplate: { findUnique: vi.fn(async () => null) },
+    };
+    const service = new SmsService(prisma as never);
+    // Faraz fully configured (key placed) — NOT console fallback.
+    await service.updateSettings({ provider: 'faraz', apiKey: 'placed-key', lineNumber: '90008361', otpPatternCode: 'pat-1' });
+    return service;
+  };
+
+  it('faraz success: [dev SMS] line with code + purpose still emitted', async () => {
+    const service = await mkService();
+    const logSpy = vi.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ status: 'success', data: { id: 1 } }), { status: 200 }),
+    );
+    try {
+      await expect(service.sendTemplate('09123456789', 'admin-otp', { code: '654321' })).resolves.toBe(true);
+      const lines = logSpy.mock.calls.map((c) => String(c[0]));
+      expect(lines.some((l) => l.includes('[dev SMS] to=09123456789') && l.includes('654321') && l.includes('[purpose=ADMIN_LOGIN]'))).toBe(true);
+    } finally { logSpy.mockRestore(); fetchSpy.mockRestore(); }
+  });
+
+  it('faraz failure: code line emitted before the throw', async () => {
+    const service = await mkService();
+    const logSpy = vi.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('network down'));
+    try {
+      await expect(service.sendTemplate('09123456789', 'otp', { code: '111222' })).rejects.toThrow(/Faraz SMS/);
+      const lines = logSpy.mock.calls.map((c) => String(c[0]));
+      expect(lines.some((l) => l.includes('[dev SMS] to=09123456789') && l.includes('111222') && l.includes('[purpose=CUSTOMER]'))).toBe(true);
+    } finally { logSpy.mockRestore(); fetchSpy.mockRestore(); }
+  });
+});

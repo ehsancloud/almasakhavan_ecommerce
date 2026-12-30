@@ -88,9 +88,17 @@ describe('OTP login + refresh rotation (e2e-style, mocked Prisma)', () => {
     expect(tokens.accessToken).toBeTruthy();
     const rotated = await auth.refresh(tokens.refreshToken);
     expect(rotated.refreshToken).not.toBe(tokens.refreshToken);
-    // reusing the old (revoked) refresh token revokes the family
+    // Immediate reuse = concurrent tab presenting the just-rotated cookie:
+    // grace window issues a fresh pair instead of logging everyone out.
+    const grace = await auth.refresh(tokens.refreshToken);
+    expect(grace.refreshToken).toBeTruthy();
+    // Aged reuse (revoked minutes ago) is still theft: family revoked.
+    for (const row of fake.rows('refreshToken') as Array<{ revokedAt: Date | null }>) {
+      if (row.revokedAt) row.revokedAt = new Date(Date.now() - 5 * 60_000);
+    }
     await expect(auth.refresh(tokens.refreshToken)).rejects.toMatchObject({ code: 'REFRESH_REUSE_DETECTED' });
     await expect(auth.refresh(rotated.refreshToken)).rejects.toBeTruthy();
+    await expect(auth.refresh(grace.refreshToken)).rejects.toBeTruthy();
   });
 
   it('admin login requires password + SMS code', async () => {

@@ -87,6 +87,7 @@ export function AuthFlow({ mode }: AuthFlowProps) {
   const [code, setCode] = useState("");
   const [fieldError, setFieldError] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
+  const [adminMobile, setAdminMobile] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const [otpIssuedAt, setOtpIssuedAt] = useState(0);
@@ -134,6 +135,7 @@ export function AuthFlow({ mode }: AuthFlowProps) {
   const sendCode = async (targetMobile: string) => {
     setFormError(null);
     setFieldError(null);
+    setAdminMobile(false);
     setIsSubmitting(true);
     try {
       const result = await requestOtp(targetMobile);
@@ -146,6 +148,7 @@ export function AuthFlow({ mode }: AuthFlowProps) {
       if (error instanceof AuthError) {
         if (error.code === "invalid-mobile") setFieldError(error.message);
         else setFormError(error.message);
+        if (error.code === "admin-mobile") setAdminMobile(true);
         if (error.code === "rate-limited" || error.code === "resend-cooldown") {
           setResendRemaining(error.retryAfter ?? OTP_RESEND_SECONDS);
         }
@@ -445,6 +448,15 @@ export function AuthFlow({ mode }: AuthFlowProps) {
           <p role="alert" className="text-[11px] font-bold text-rose-text">
             {formError}
           </p>
+        )}
+
+        {adminMobile && (
+          <a
+            href="/admin/login"
+            className="text-center text-[12px] font-bold text-brand-primary hover:text-brand-dark"
+          >
+            ورود به پنل مدیریت
+          </a>
         )}
 
         <Button
