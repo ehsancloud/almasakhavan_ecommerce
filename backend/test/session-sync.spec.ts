@@ -1,5 +1,6 @@
 import 'reflect-metadata';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { Logger } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { FastifyAdapter, NestFastifyApplication } from '@nestjs/platform-fastify';
 import request from 'supertest';
@@ -18,8 +19,9 @@ import { FakePrisma } from './fake-prisma';
 /**
  * Unified session: one identity / one cookie pair for storefront + admin.
  * - Admin password+OTP login => same session works on /me + /auth/session.
- * - Admin mobile at customer OTP => rejected (ADMIN_MOBILE, no code, no
- *   session): admin entry is password+OTP only, never SMS-code alone.
+ * - Admin mobile at customer OTP => NOT blocked (unified session), but
+ *   recognized as ADMIN in the dashboard log line ([purpose=ADMIN_LOGIN])
+ *   regardless of entry page; customer mobile => [purpose=CUSTOMER].
  * - Plain customer => /admin/me 403, panelHref null.
  * - POS_MANAGER => panelHref /in-store.
  * - Logout (either alias) revokes the refresh family: refresh then fails.
@@ -88,22 +90,38 @@ describe('unified session sync (e2e, mocked Prisma)', () => {
     expect(adminMe.body.data).toMatchObject({ id: 'admin-1', type: 'ADMIN', role: 'SUPER_ADMIN' });
   });
 
-  it('admin mobile at customer login: OTP request rejected, no code issued', async () => {
-    const res = await request(server()).post('/api/v1/auth/customer/otp/request')
-      .send({ mobile: '09120000001' }).expect(403);
-    expect(JSON.stringify(res.body)).toContain('ADMIN_MOBILE');
-    expect(JSON.stringify(res.body)).toContain('/admin/login');
-    // Register purpose is blocked the same way.
-    await request(server()).post('/api/v1/auth/register')
-      .send({ mobile: '09120000001', fullName: 'مدیر کل', termsAccepted: true }).expect(403);
+  it('admin mobile at customer login: OTP issued, dashboard line recognized as ADMIN', async () => {
+    const log = vi.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+    try {
+      await request(server()).post('/api/v1/auth/customer/otp/request')
+        .send({ mobile: '09120000001' }).expect(200);
+      // Register purpose is recognized the same way.
+      await request(server()).post('/api/v1/auth/register')
+        .send({ mobile: '09120000001', fullName: 'مدیر کل', termsAccepted: true }).expect(200);
+      const lines = log.mock.calls.map((c) => String(c[0])).filter((l) => l.includes('[dev SMS]'));
+      expect(lines.length).toBeGreaterThanOrEqual(2);
+      for (const line of lines) {
+        expect(line).toContain('to=09120000001');
+        expect(line).toContain('[purpose=ADMIN_LOGIN]');
+      }
+      // Customer mobile stays CUSTOMER.
+      log.mockClear();
+      await request(server()).post('/api/v1/auth/customer/otp/request')
+        .send({ mobile: '09120000020' }).expect(200);
+      const custLines = log.mock.calls.map((c) => String(c[0])).filter((l) => l.includes('[dev SMS]'));
+      expect(custLines.length).toBeGreaterThanOrEqual(1);
+      for (const line of custLines) expect(line).toContain('[purpose=CUSTOMER]');
+    } finally {
+      log.mockRestore();
+    }
   });
 
-  it('admin mobile customer-OTP verify backstop: even a seeded code gets no session', async () => {
+  it('admin mobile customer-OTP verify: unified session issued (not blocked)', async () => {
     seedOtp('09120000001', 'CUSTOMER_LOGIN');
     const res = await request(server()).post('/api/v1/auth/customer/otp/verify')
-      .send({ mobile: '09120000001', code: CODE }).expect(403);
-    expect(JSON.stringify(res.body)).toContain('ADMIN_MOBILE');
-    expect(res.headers['set-cookie']).toBeUndefined();
+      .send({ mobile: '09120000001', code: CODE }).expect(200);
+    expect(res.body.data.user).toMatchObject({ id: 'admin-1', type: 'ADMIN' });
+    expect(cookiesOf(res)).toContain('access_token=');
   });
 
   it('plain customer stays out of admin; POS_MANAGER panel is /in-store', async () => {
@@ -115,10 +133,10 @@ describe('unified session sync (e2e, mocked Prisma)', () => {
     const custSession = await request(server()).get('/api/v1/auth/session').set('cookie', custCookie).expect(200);
     expect(custSession.body.data).toMatchObject({ isAdmin: false, panelHref: null });
 
-    // POS_MANAGER is an ADMIN-type identity: customer OTP rejects it too;
-    // in-store entry is the admin password+OTP flow, panelHref /in-store.
+    // POS_MANAGER is an ADMIN-type identity: customer OTP is not blocked
+    // (recognized as ADMIN in dashboard); panelHref stays /in-store.
     await request(server()).post('/api/v1/auth/customer/otp/request')
-      .send({ mobile: '09120000004' }).expect(403);
+      .send({ mobile: '09120000004' }).expect(200);
     seedOtp('09120000004', 'ADMIN_LOGIN');
     const pos = await request(server()).post('/api/v1/auth/admin/otp/verify')
       .send({ identifier: 'pos@almasakhavan.ir', code: CODE }).expect(200);

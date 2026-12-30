@@ -22,7 +22,6 @@ export type BusinessErrorCode =
   | "OTP_INVALID"
   | "OTP_EXPIRED"
   | "OTP_LOCKED"
-  | "ADMIN_MOBILE"
   | "PAYMENT_FAILED"
   | "SERVER_ERROR"
   | "UNKNOWN";
@@ -47,8 +46,6 @@ export const API_ERROR_MESSAGES_FA: Record<BusinessErrorCode, string> = {
   OTP_INVALID: "کد تأیید واردشده اشتباه است.",
   OTP_EXPIRED: "کد تأیید منقضی شده است؛ لطفاً درخواست ارسال مجدد بدهید.",
   OTP_LOCKED: "تعداد تلاش‌های اشتباه بیش از حد مجاز است؛ لطفاً ۱۵ دقیقه صبر کنید.",
-  ADMIN_MOBILE:
-    "این شماره متعلق به مدیریت سایت است؛ برای ورود از صفحه ورود مدیریت استفاده کنید.",
   PAYMENT_FAILED: "پرداخت انجام نشد؛ در صورت کسر وجه ظرف ۷۲ ساعت بازگردانده می‌شود.",
   SERVER_ERROR: "خطای داخلی سرور رخ داده است؛ لطفاً کمی بعد دوباره تلاش کنید.",
   UNKNOWN: "خطای غیرمنتظره رخ داد؛ لطفاً دوباره تلاش کنید.",

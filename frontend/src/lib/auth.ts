@@ -117,7 +117,6 @@ export type AuthErrorCode =
   | "rate-limited"
   | "resend-cooldown"
   | "not-found"
-  | "admin-mobile"
   | "unknown";
 
 export class AuthError extends Error {
@@ -248,7 +247,6 @@ function toAuthUser(
 
 function mapLiveAuthError(err: unknown): AuthError {
   if (err instanceof ApiError) {
-    if (err.code === "ADMIN_MOBILE") return new AuthError("admin-mobile", err.message);
     if (err.code === "OTP_INVALID") return new AuthError("invalid-code", err.message);
     if (err.code === "OTP_EXPIRED") return new AuthError("expired", err.message);
     if (err.code === "OTP_LOCKED") return new AuthError("too-many-attempts", err.message);

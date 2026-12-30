@@ -24,21 +24,15 @@ export class AuthService {
   ) {}
 
   /**
-   * Admin mobiles must never enter through the customer OTP flow: the
-   * unified session would otherwise hand a full admin session for an SMS
-   * code alone, skipping the mandatory admin password. Reject at OTP
-   * request (no code issued) and again in ensureCustomer (verify backstop).
+   * Console recognition (operator requirement): an ADMIN-type mobile is
+   * recognized as admin in the dashboard OTP tab no matter which page
+   * requested the code. The login itself is NOT blocked at /login — the
+   * unified session applies; only the SMS template / dashboard purpose
+   * label is derived server-side from the user type.
    */
-  private async assertNotAdminMobile(mobile: string): Promise<void> {
+  private async isAdminMobile(mobile: string): Promise<boolean> {
     const user = await this.prisma.user.findUnique({ where: { mobile } });
-    if (user && user.type === 'ADMIN' && !user.deletedAt) {
-      throw new AppError(
-        'ADMIN_MOBILE',
-        'این شماره متعلق به مدیریت سایت است؛ برای ورود از صفحه ورود مدیریت استفاده کنید.',
-        HttpStatus.FORBIDDEN,
-        { adminLoginPath: '/admin/login' },
-      );
-    }
+    return !!user && user.type === 'ADMIN' && !user.deletedAt;
   }
 
   private otpHash(mobile: string, code: string): string {
@@ -48,7 +42,6 @@ export class AuthService {
   async requestOtp(rawMobile: string, purpose: OtpPurpose, ip?: string): Promise<{ mobile: string; expiresIn: number; resendAfter: number }> {
     const mobile = normalizeMobile(rawMobile);
     if (!mobile) throw err.validation('شماره موبایل معتبر نیست');
-    if (purpose !== 'ADMIN_LOGIN') await this.assertNotAdminMobile(mobile);
     const env = loadEnv();
     const now = new Date();
     const last = await this.prisma.otpCode.findFirst({
@@ -79,7 +72,7 @@ export class AuthService {
         expiresAt: new Date(now.getTime() + env.OTP_TTL_SECONDS * 1000),
       },
     });
-    const templateKey = purpose === 'ADMIN_LOGIN' ? 'admin-otp' : 'otp';
+    const templateKey = purpose === 'ADMIN_LOGIN' || (await this.isAdminMobile(mobile)) ? 'admin-otp' : 'otp';
     await this.sms.sendTemplate(mobile, templateKey, { code });
     return { mobile, expiresIn: env.OTP_TTL_SECONDS, resendAfter: env.OTP_COOLDOWN_SECONDS };
   }
@@ -111,7 +104,6 @@ export class AuthService {
   async ensureCustomer(mobile: string, fullName?: string): Promise<User> {
     const existing = await this.prisma.user.findUnique({ where: { mobile } });
     if (existing) {
-      if (existing.type === 'ADMIN' && !existing.deletedAt) await this.assertNotAdminMobile(mobile);
       if (existing.deletedAt || existing.status !== 'ACTIVE') throw err.forbidden('حساب کاربری غیرفعال است');
       return existing;
     }
