@@ -226,6 +226,20 @@ export function AdminPaymentShippingView() {
                     onChange={(checked) => updateForm({ onlinePaymentEnabled: checked })}
                   />
                 </div>
+
+                <div className="sm:col-span-2 rounded-2xl border border-border-subtle bg-background/60 px-4 py-3">
+                  <CheckboxField
+                    id="pay-sandbox"
+                    label="حالت آزمایشی زرین‌پال (Sandbox)"
+                    checked={form.sandbox}
+                    onChange={(checked) => updateForm({ sandbox: checked })}
+                  />
+                  <p className="mt-1.5 text-[11px] leading-5 text-text-muted">
+                    {form.sandbox
+                      ? "روشن است: پرداخت‌ها به محیط آزمایشی زرین‌پال می‌روند و پول واقعی جابه‌جا نمی‌شود. برای فروش واقعی خاموشش کنید."
+                      : "خاموش است: پرداخت‌ها واقعی‌اند و به درگاه اصلی زرین‌پال می‌روند."}
+                  </p>
+                </div>
               </div>
             </AdminFormSection>
 

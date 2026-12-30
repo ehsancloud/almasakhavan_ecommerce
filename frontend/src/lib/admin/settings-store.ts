@@ -87,6 +87,7 @@ export interface PaymentShippingSettings {
   gateway: "zarinpal" | "idpay" | "mellat" | "saman";
   merchantId: string;
   onlinePaymentEnabled: boolean;
+  sandbox: boolean;
   defaultShippingMethod: string;
   baseShippingCost: number;
   freeShippingThreshold: number;
@@ -208,6 +209,7 @@ export const DEFAULT_PAYMENT_SHIPPING: PaymentShippingSettings = {
   gateway: "zarinpal",
   merchantId: "00000000-0000-0000-0000-000000000000",
   onlinePaymentEnabled: true,
+  sandbox: true,
   defaultShippingMethod: "پست پیشتاز",
   baseShippingCost: 65000,
   freeShippingThreshold: 1200000,

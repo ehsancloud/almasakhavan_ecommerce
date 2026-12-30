@@ -3,6 +3,8 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID, 
 import { loadEnv, type Env } from '../../config/env';
 import { PrismaService } from '../../prisma/prisma.service';
 import { renderSmsTemplate } from '../../common/domain';
+import { AppError } from '../../common/errors';
+import { HttpStatus } from '@nestjs/common';
 
 // ---------- SMS (console dev adapter + generic HTTP adapter + Faraz SMS) ----------
 export interface SmsProvider {
@@ -388,6 +390,7 @@ export class SmsService {
 // ---------- Payment gateway (Zarinpal + sandbox) ----------
 export interface PaymentGateway {
   name: string;
+  sandbox?: boolean;
   request(input: { amountToman: bigint; description: string; callbackUrl: string; mobile?: string; email?: string }):
     Promise<{ authority: string; redirectUrl: string }>;
   verify(input: { authority: string; amountToman: bigint }):
@@ -396,6 +399,7 @@ export interface PaymentGateway {
 @Injectable()
 export class SandboxGateway implements PaymentGateway {
   name = 'SANDBOX';
+  sandbox = true;
   async request(input: { amountToman: bigint; callbackUrl: string }): Promise<{ authority: string; redirectUrl: string }> {
     const authority = `SANDBOX-${randomBytes(8).toString('hex')}`;
     const sep = input.callbackUrl.includes('?') ? '&' : '?';
@@ -409,7 +413,15 @@ export class SandboxGateway implements PaymentGateway {
 @Injectable()
 export class ZarinpalGateway implements PaymentGateway {
   name = 'ZARINPAL';
-  constructor(@Inject(PrismaService) private readonly prisma: PrismaService) {}
+  readonly sandbox: boolean;
+  constructor(
+    @Inject(PrismaService) private readonly prisma: PrismaService,
+    sandbox?: boolean,
+    private readonly fetchFn: typeof fetch = fetch,
+  ) {
+    // DB admin setting wins; env is only the fallback when no setting row exists.
+    this.sandbox = sandbox ?? loadEnv().ZARINPAL_SANDBOX;
+  }
   private async merchantId(): Promise<string> {
     const setting = await this.prisma.paymentSetting.findUnique({ where: { gateway: 'ZARINPAL' } }).catch(() => null);
     if (setting?.merchantIdEncrypted) return decryptSecret(setting.merchantIdEncrypted);
@@ -418,12 +430,13 @@ export class ZarinpalGateway implements PaymentGateway {
     return env.ZARINPAL_MERCHANT_ID;
   }
   private base(): string {
-    return loadEnv().ZARINPAL_SANDBOX ? 'https://sandbox.zarinpal.com' : 'https://payment.zarinpal.com';
+    return this.sandbox ? 'https://sandbox.zarinpal.com' : 'https://payment.zarinpal.com';
   }
   async request(input: { amountToman: bigint; description: string; callbackUrl: string; mobile?: string; email?: string }):
     Promise<{ authority: string; redirectUrl: string }> {
     // Zarinpal v4 amounts are in Rial unless currency=IRT is sent; we send Toman explicitly.
-    const res = await fetch(`${this.base()}/pg/v4/payment/request.json`, {
+    const res = await this.fetchFn(`${this.base()}/pg/v4/payment/request.json`, {
+      signal: AbortSignal.timeout(10_000),
       method: 'POST',
       headers: { 'content-type': 'application/json', accept: 'application/json' },
       body: JSON.stringify({
@@ -436,16 +449,19 @@ export class ZarinpalGateway implements PaymentGateway {
       }),
     });
     const body = (await res.json()) as { data?: { code?: number; authority?: string }; errors?: unknown };
-    if (!body.data?.authority) throw new Error(`Zarinpal request failed: ${JSON.stringify(body.errors ?? body)}`);
+    if (body.data?.code !== 100 || !body.data?.authority) throw new Error(`Zarinpal request failed: ${JSON.stringify(body.errors ?? body)}`);
     return { authority: body.data.authority, redirectUrl: `${this.base()}/pg/StartPay/${body.data.authority}` };
   }
   async verify(input: { authority: string; amountToman: bigint }): Promise<{ ok: boolean; refId?: string; raw: unknown }> {
-    const res = await fetch(`${this.base()}/pg/v4/payment/verify.json`, {
+    const res = await this.fetchFn(`${this.base()}/pg/v4/payment/verify.json`, {
+      signal: AbortSignal.timeout(10_000),
       method: 'POST',
       headers: { 'content-type': 'application/json', accept: 'application/json' },
       body: JSON.stringify({
         merchant_id: await this.merchantId(),
-        amount: Number(input.amountToman),
+        // Zarinpal verify amount is ALWAYS Rial (no currency field on verify),
+        // unlike request where currency=IRT makes the amount Toman.
+        amount: Number(input.amountToman * 10n),
         authority: input.authority,
       }),
     });
@@ -463,9 +479,21 @@ export class PaymentService {
     const setting = await this.prisma.paymentSetting.findUnique({ where: { gateway: 'ZARINPAL' } }).catch(() => null);
     const sandbox = setting ? setting.sandbox : env.ZARINPAL_SANDBOX;
     const hasMerchant = Boolean(setting?.merchantIdEncrypted || env.ZARINPAL_MERCHANT_ID);
-    if (!hasMerchant) return new SandboxGateway();
-    void sandbox;
-    return new ZarinpalGateway(this.prisma);
+    if (!hasMerchant) {
+      // Sandbox auto-approves payments for free — never on a real deployment.
+      const realDomain = [env.FRONTEND_URL, env.PAYMENT_CALLBACK_URL].some((u) => {
+        try { const h = new URL(u).hostname; return h !== 'localhost' && h !== '127.0.0.1'; } catch { return false; }
+      });
+      if (env.NODE_ENV === 'production' || realDomain) {
+        throw new AppError(
+          'PAYMENT_NOT_CONFIGURED',
+          'درگاه پرداخت آنلاین هنوز پیکربندی نشده است؛ لطفاً بعداً تلاش کنید یا با فروشگاه تماس بگیرید.',
+          HttpStatus.SERVICE_UNAVAILABLE,
+        );
+      }
+      return new SandboxGateway();
+    }
+    return new ZarinpalGateway(this.prisma, sandbox);
   }
 }
 

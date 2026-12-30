@@ -541,7 +541,7 @@ export class CommerceService {
           paymentId: existing.id, authority: existing.authority, amount: Number(existing.amount),
           redirectUrl: gateway.name === 'SANDBOX'
             ? `${loadEnv().PAYMENT_CALLBACK_URL}?Authority=${existing.authority}&Status=OK&paymentId=${existing.id}`
-            : `https://${loadEnv().ZARINPAL_SANDBOX ? 'sandbox' : 'payment'}.zarinpal.com/pg/StartPay/${existing.authority}`,
+            : `https://${(gateway.sandbox ?? loadEnv().ZARINPAL_SANDBOX) ? 'sandbox' : 'payment'}.zarinpal.com/pg/StartPay/${existing.authority}`,
         };
       }
     }
@@ -581,6 +581,9 @@ export class CommerceService {
       return { ok: false, orderCode: order.number, status: order.status };
     }
     if (!payment.authority) throw err.validation('شناسه پرداخت (authority) وجود ندارد');
+    if (input.authority && input.authority !== payment.authority) {
+      return { ok: false, orderCode: order.number, status: order.status };
+    }
     const gateway = await this.payments.gateway();
     const verified = await gateway.verify({ authority: payment.authority, amountToman: payment.amount });
     if (!verified.ok) {

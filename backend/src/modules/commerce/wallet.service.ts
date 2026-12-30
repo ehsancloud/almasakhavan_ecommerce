@@ -147,7 +147,7 @@ export class WalletService {
     const redirectUrl = tx.authority
       ? gateway.name === 'SANDBOX'
         ? `${this.depositCallbackUrl(tx.id)}&Authority=${tx.authority}&Status=OK`
-        : `https://${loadEnv().ZARINPAL_SANDBOX ? 'sandbox' : 'payment'}.zarinpal.com/pg/StartPay/${tx.authority}`
+        : `https://${(gateway.sandbox ?? loadEnv().ZARINPAL_SANDBOX) ? 'sandbox' : 'payment'}.zarinpal.com/pg/StartPay/${tx.authority}`
       : null;
     return { paymentId: tx.id, authority: tx.authority, amount: Number(tx.amount), redirectUrl, balance: Number(wallet?.balance ?? 0n) };
   }
@@ -171,6 +171,9 @@ export class WalletService {
       return { ok: false, amount: Number(tx.amount) };
     }
     if (!tx.authority) throw err.validation('شناسه پرداخت (authority) وجود ندارد');
+    if (input.authority && input.authority !== tx.authority) {
+      return { ok: false, amount: Number(tx.amount) };
+    }
     const gateway = await this.payments.gateway();
     const verified = await gateway.verify({ authority: tx.authority, amountToman: tx.amount });
     if (!verified.ok) {

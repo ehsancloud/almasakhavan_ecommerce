@@ -453,6 +453,10 @@ export class AdminController {
       out.payment = payment
         ? { gateway: payment.gateway, onlinePaymentEnabled: payment.onlinePaymentEnabled, sandbox: payment.sandbox, merchantIdSet: Boolean(payment.merchantIdEncrypted) }
         : null;
+      if (payment) {
+        out.sandbox = payment.sandbox;
+        out.onlinePaymentEnabled = payment.onlinePaymentEnabled;
+      }
       out.shippingMethods = await this.prisma.shippingMethod.findMany({ where: { deletedAt: null }, orderBy: { sortOrder: 'asc' } });
     }
     if (group === 'social') out.socialLinks = await this.prisma.socialLink.findMany({ orderBy: { sortOrder: 'asc' } });
@@ -478,11 +482,25 @@ export class AdminController {
           update: { value: value as never, group },
         });
       }
-      if (merchantId) {
+      // Ignore the all-zero placeholder merchant id the admin form ships with.
+      const realMerchantId = merchantId && !/^[0-]+$/.test(merchantId.trim()) ? merchantId.trim() : undefined;
+      if (realMerchantId || typeof body.sandbox === 'boolean' || typeof body.onlinePaymentEnabled === 'boolean') {
+        const existing = await tx.paymentSetting.findUnique({ where: { gateway: 'ZARINPAL' } });
+        // Absent fields preserve the stored value — never silently reset to sandbox.
+        const sandbox = typeof body.sandbox === 'boolean' ? body.sandbox : existing?.sandbox ?? true;
+        const onlinePaymentEnabled = typeof body.onlinePaymentEnabled === 'boolean'
+          ? body.onlinePaymentEnabled : existing?.onlinePaymentEnabled ?? true;
         await tx.paymentSetting.upsert({
           where: { gateway: 'ZARINPAL' },
-          create: { gateway: 'ZARINPAL', merchantIdEncrypted: encryptSecret(merchantId), sandbox: body.sandbox !== false, onlinePaymentEnabled: body.onlinePaymentEnabled !== false },
-          update: { merchantIdEncrypted: encryptSecret(merchantId), sandbox: body.sandbox !== false, onlinePaymentEnabled: body.onlinePaymentEnabled !== false },
+          create: {
+            gateway: 'ZARINPAL',
+            merchantIdEncrypted: realMerchantId ? encryptSecret(realMerchantId) : null,
+            sandbox, onlinePaymentEnabled,
+          },
+          update: {
+            ...(realMerchantId ? { merchantIdEncrypted: encryptSecret(realMerchantId) } : {}),
+            sandbox, onlinePaymentEnabled,
+          },
         });
       }
       await this.core.audit(actor.id, 'settings.update', 'SiteSetting', group, { keys: Object.keys(body) }, undefined, tx);
