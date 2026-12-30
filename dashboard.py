@@ -36,6 +36,7 @@ Text snapshot (no TUI):            ./dashboard.py --snapshot
 """
 
 import curses
+from datetime import datetime
 import shutil
 import json
 import os
@@ -56,6 +57,7 @@ STATE_FILE = ROOT / ".run-all-state"
 
 TABS = ["Overview", "Backend", "Frontend", "Docker", "Errors", "OTP", "DB", "Help"]
 LOG_FILES = {"Backend": ROOT / "backend.log", "Frontend": ROOT / "frontend.log"}
+OTP_LOG = ROOT / "otp.log"  # dedicated OTP lines written by backend
 URLS = {
     "storefront": "http://localhost:3000",
     "admin": "http://localhost:3000/admin",
@@ -391,17 +393,21 @@ def parse_otps(limit=200):
     times a second for the OTP countdown ring, and re-scanning megabytes
     of JSON log per frame would be wasteful.
     """
-    try:
-        st = LOG_FILES["Backend"].stat()
-        stamp = (st.st_mtime, st.st_size)
-    except OSError:
-        stamp = None
+    stamp_parts = []
+    for f in (OTP_LOG, LOG_FILES["Backend"]):
+        try:
+            st = f.stat(); stamp_parts.append((st.st_mtime, st.st_size))
+        except OSError:
+            stamp_parts.append(None)
+    stamp = tuple(stamp_parts)
     if stamp is not None and _OTP_CACHE["stamp"] == stamp:
         return _OTP_CACHE["entries"][:limit]
     entries = []
     seen = set()
     # OTP lines are sparse in a chatty JSON log; scan a wider window.
-    for raw in tail_lines(LOG_FILES["Backend"], 20000, max_bytes=8 * 1024 * 1024):
+    raw_lines = tail_lines(OTP_LOG, 2000, max_bytes=2 * 1024 * 1024) + \
+        tail_lines(LOG_FILES["Backend"], 20000, max_bytes=8 * 1024 * 1024)
+    for raw in raw_lines:
         line = clean(raw)
         if "[dev SMS]" not in line:
             continue
@@ -416,10 +422,17 @@ def parse_otps(limit=200):
                     ts = obj["time"] / 1000
             except ValueError:
                 pass
-        m = re.search(r"\[dev SMS\]\s+to=(\+?\d+)\s+text=(.*)$", msg)
+        if ts is None:
+            tm = re.match(r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z)\s", msg)
+            if tm:
+                try:
+                    ts = datetime.fromisoformat(tm.group(1).replace("Z", "+00:00")).timestamp()
+                except ValueError:
+                    pass
+        m = re.search(r"\[dev SMS\]\s+to=(\+?\d+)\s+text=(.*)$", msg, re.S)  # re.S: DB templates are multiline
         if not m:
             continue
-        mobile, text = m.group(1), m.group(2).strip()
+        mobile, text = m.group(1), " ".join(m.group(2).split())
         if "کد" not in text:      # other SMS templates (orders, cheques) aren't OTPs
             continue
         codes = re.findall(r"\b\d{4,8}\b", text)

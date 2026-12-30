@@ -1,5 +1,7 @@
 import { Injectable, Logger, Inject } from '@nestjs/common';
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
+import { appendFileSync } from 'node:fs';
+import { basename, join } from 'node:path';
 import { loadEnv, type Env } from '../../config/env';
 import { PrismaService } from '../../prisma/prisma.service';
 import { renderSmsTemplate } from '../../common/domain';
@@ -374,7 +376,16 @@ export class SmsService {
       if (!line.includes(code)) line = `${line} کد: ${code}`;
       if (!line.includes('کد')) line = `کد ورود: ${line}`;
       const purpose = key === 'admin-otp' ? 'ADMIN_LOGIN' : 'CUSTOMER';
-      this.logger.log(`[dev SMS] to=${mobile} text=${line} [purpose=${purpose}]`);
+      const devLine = `[dev SMS] to=${mobile} text=${line.replace(/\s+/g, ' ').trim()} [purpose=${purpose}]`; // single-line: dashboard parses per log line
+      this.logger.log(devLine);
+      // Belt and braces: also append to a dedicated otp.log next to
+      // backend.log. Dashboard reads it directly, so the code survives
+      // logger config, pino wrapping, stdout redirection and log growth.
+      try {
+        const cwd = process.cwd();
+        const dir = basename(cwd) === 'backend' ? join(cwd, '..') : cwd;
+        appendFileSync(join(dir, 'otp.log'), `${new Date().toISOString()} ${devLine}\n`);
+      } catch { /* dashboard file must never break OTP issuance */ }
     }
     const settings = await this.resolvedSettings();
     if (template && !template.enabled && key !== 'otp' && key !== 'admin-otp') {
