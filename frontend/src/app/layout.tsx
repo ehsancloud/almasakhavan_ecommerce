@@ -38,16 +38,17 @@ export const metadata: Metadata = {
   openGraph: {
     type: "website",
     locale: "fa_IR",
+    url: SITE_URL,
     siteName: "الماس اخوان",
     title: "الماس اخوان | طعم اصیل برنج ایرانی",
     description: "فروشگاه تخصصی برنج اصیل و باکیفیت ایرانی الماس اخوان",
-    images: [{ url: "/77.jpeg", alt: "الماس اخوان" }],
+    images: [{ url: "/og-image.jpg", width: 1200, height: 630, type: "image/jpeg", alt: "الماس اخوان — سه نسل در مسیر اصالت و اعتماد" }],
   },
   twitter: {
     card: "summary_large_image",
     title: "الماس اخوان | طعم اصیل برنج ایرانی",
     description: "فروشگاه تخصصی برنج اصیل و باکیفیت ایرانی الماس اخوان",
-    images: ["/77.jpeg"],
+    images: ["/og-image.jpg"],
   },
 };
 

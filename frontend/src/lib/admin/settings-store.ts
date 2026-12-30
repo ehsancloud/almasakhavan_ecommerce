@@ -269,7 +269,7 @@ export const DEFAULT_SEO_SETTINGS: SeoSettings = {
   metaDescription:
     "خرید آنلاین برنج طارم هاشمی، صدری، فجر و دودی مستقیم از شمال کشور با ضمانت اصالت، ارسال سریع و قیمت مناسب.",
   keywords: "برنج ایرانی, برنج طارم هاشمی, برنج صدری, خرید برنج شمال, الماس اخوان",
-  ogImage: "/77.jpeg",
+  ogImage: "/og-image.jpg",
   sitemapEnabled: true,
 };
 
